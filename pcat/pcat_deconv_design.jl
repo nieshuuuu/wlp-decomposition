@@ -36,7 +36,7 @@ const OUT = joinpath(@__DIR__, "pcat_ct")
 # ── 0. the adipose prior, included from its canonical home ───────────────────────────
 # SSoT: the sampler lives in wl-noise-aware-mmd and is INCLUDED here, never copied. The seed matches
 # that repo's examples/oxford_wlp_composition.jl so both draw the identical cloud.
-const WLNAM = normpath(joinpath(@__DIR__, "..", "wl-noise-aware-mmd"))
+const WLNAM = normpath(joinpath(@__DIR__, "..", "..", "wl-noise-aware-mmd"))
 isdir(WLNAM) ||
     error("adipose prior unavailable: expected wl-noise-aware-mmd beside this repo, at $WLNAM")
 for f in ("wl_mixture.jl", "wlp_mixture.jl", "wlp_priors.jl", "wlp_adipose_sampler.jl")

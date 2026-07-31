@@ -32,7 +32,7 @@ shell_label(g, k) = SHELL0[g] + k - 1
 vessel_solid_labels(vi) = (WALL0 + vi - 1, LUM0 + vi - 1)   # vi is 1-based into VESSELS
 
 pcat_load(acq = "pcat_acq_shell.jls") = deserialize(joinpath(OUT, acq))
-pcat_model() = TOML.parsefile(joinpath(@__DIR__, "wlp_model_70_150.toml"))
+pcat_model() = TOML.parsefile(joinpath(@__DIR__, "..", "wlp_model_70_150.toml"))
 
 # ── truth HU per label, from the phantom's own stored ground-truth fractions ──────────
 const WM = BS.XA.Materials.basis_water

@@ -15,7 +15,7 @@ include(joinpath(@__DIR__, "wlp_tv.jl"))
 const OUT = joinpath(@__DIR__, "pcat_ct")
 const ACQ = get(ENV, "PCAT_ACQ", "pcat_acq_shell.jls")
 const D = deserialize(joinpath(OUT, ACQ))
-const MODEL = TOML.parsefile(joinpath(@__DIR__, "wlp_model_70_150.toml"))
+const MODEL = TOML.parsefile(joinpath(@__DIR__, "..", "wlp_model_70_150.toml"))
 const K, VOXMM = 6, 0.5
 const VESSELS = ["rca1", "rca2", "lad1", "lad2", "lad3", "lcx"]
 fat_label(k, i) = 40 + 6 * (K - k) + i

@@ -20,7 +20,7 @@ include(joinpath(@__DIR__, "pcat_orient.jl"))
 
 const OUT = joinpath(@__DIR__, "pcat_ct")
 const D = deserialize(joinpath(OUT, get(ENV, "PCAT_ACQ", "pcat_acq_shell.jls")))
-const MODEL = TOML.parsefile(joinpath(@__DIR__, "wlp_model_70_150.toml"))
+const MODEL = TOML.parsefile(joinpath(@__DIR__, "..", "wlp_model_70_150.toml"))
 const K, VOXMM = 6, 0.5
 const RECON_N, RECON_NZ, RECON_FOV_CM = 512, 40, 18.0
 const PX_MM = RECON_FOV_CM * 10 / RECON_N

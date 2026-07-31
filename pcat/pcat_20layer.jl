@@ -11,29 +11,13 @@
 #              Selecting voxels by measured HU and then scoring that measurement is circular.
 #   clinical — the [-190,-30] adipose gate, which is part of the FAI definition, reported
 #              alongside so the two can be compared but never averaged together.
-import BasisSimulator as BS
 import CairoMakie as CM
-import TOML
 using Statistics: mean, std, cor, median
 using Printf: @printf
-using Serialization: deserialize
-using Unitful: @u_str
-include(joinpath(@__DIR__, "wlp_tv.jl"))
+include(joinpath(@__DIR__, "pcat_common.jl"))   # grid, valid z, decode, geometry, ccc, sem
 
-const OUT = joinpath(@__DIR__, "pcat_ct")
-const D = deserialize(joinpath(OUT, get(ENV, "PCAT_ACQ", "pcat_acq_shell.jls")))
-const MODEL = TOML.parsefile(joinpath(@__DIR__, "wlp_model_70_150.toml"))
-const K, VOXMM, NSHELL = 6, 0.5, 20
-const VESSELS = ["rca1", "rca2", "lad1", "lad2", "lad3", "lcx"]
-const VGROUP = Dict("rca1"=>"healthy","lcx"=>"healthy","lad1"=>"healthy",
-                    "lad2"=>"diseased","rca2"=>"diseased","lad3"=>"diseased")
-fat_label(k, i) = 40 + 6 * (K - k) + i
-const SHELL0 = Dict("healthy"=>88, "diseased"=>108)
-shell_label(g, k) = SHELL0[g] + k - 1
-const RECON_N, RECON_NZ, RECON_FOV_CM = 512, 40, 18.0
-const PX_MM = RECON_FOV_CM * 10 / RECON_N
-const WALL0, LUM0 = 76, 82
-const ADIPOSE_LO, ADIPOSE_HI = -190.0, -30.0
+const D = pcat_load(get(ENV, "PCAT_ACQ", "pcat_acq_shell.jls"))
+const MODEL = pcat_model()
 
 # Three rules, all measured on this phantom (see the erosion sweep and the same-region control):
 #
@@ -68,80 +52,19 @@ const GLO = Float64(MODEL["gate"]["soft_hu_lo"]); const GHI = Float64(MODEL["gat
 const LAMBDA = Float64(MODEL["tv"]["lambda"]); const TVIT = Int(MODEL["tv"]["iters"])
 const TVEPS = Float64(MODEL["tv"]["eps"])
 
-decode_raw(a, b) = begin
-    bb = (1.0, a, b, a^2, b^2, a*b)
-    f = (sum(CW .* bb), sum(CL .* bb), sum(CP .* bb)); s = sum(f)
-    abs(s) < 1e-12 ? (NaN, NaN, NaN) : (f[1]/s, f[2]/s, f[3]/s)
-end
-
-# truth HU per label
-const WM = BS.XA.Materials.basis_water; const LM = BS.XA.Materials.basis_lipid
-const PM = BS.XA.Material("p", 0.0, 0.0u"eV", 1.35u"g/cm^3",
-    Dict{Int,Float64}(1=>0.066, 6=>0.534, 7=>0.170, 8=>0.220, 16=>0.010))
-ρv(m) = BS.XA.val(m.density)
-function wlpmat(fw, fl, fp)
-    r = fw*ρv(WM) + fl*ρv(LM) + fp*ρv(PM)
-    mf = (fw*ρv(WM)/r, fl*ρv(LM)/r, fp*ρv(PM)/r); c = Dict{Int,Float64}()
-    for (m,x) in ((WM,mf[1]),(LM,mf[2]),(PM,mf[3])), (Z,f) in m.composition
-        c[Z] = get(c,Z,0.0) + x*f
-    end
-    BS.XA.Material("x", 0.0, 0.0u"eV", r*u"g/cm^3", c)
-end
-huof(m,E) = (mw = BS.compute_μ_at_energy(WM,E); 1000*(BS.compute_μ_at_energy(m,E)-mw)/mw)
-truthHU = Dict(l => huof(wlpmat(f...), 70.0) for (l,f) in D.gt)
+const truthHU = pcat_truth_hu(D, 70.0)
 
 # ── grid + valid z (drop the plateau's first and last slice) ─────────────────────────
-stub = Dict{Int,Any}(Int(l)=>BS.XA.Materials.water for l in unique(D.slab))
-m3 = BS.resample_to_recon(BS.Phantom(D.slab, stub, (VOXMM/10,VOXMM/10,VOXMM/10)),
-                          D.geom, (RECON_N,RECON_N,RECON_NZ); method=:nearest)
-nz = size(m3,3)
-myo = [let i=findall(x->15<=Int(x)<=18, m3[:,:,z]); isempty(i) ? -Inf : mean(Float64.(D.hu_lo[:,:,z])[i]) end for z in 1:nz]
-pl = let v = sort(filter(isfinite, myo)); median(v[(length(v)÷2+1):end]) end
-gd = [z for z in 1:nz if isfinite(myo[z]) && abs(myo[z]-pl)<=8.0]
-ZR = (minimum(gd)+1):(maximum(gd)-1)
+m3 = pcat_label_grid(D)
+ZR, plateau = pcat_valid_z(D, m3; trim = 1)
 lab = m3[:,:,ZR]; H70 = Float64.(D.hu_lo[:,:,ZR]); H150 = Float64.(D.hu_hi[:,:,ZR])
-@info "myocardium plateau $(round(pl,digits=1)) HU; using z $ZR (plateau $(minimum(gd)):$(maximum(gd)) minus first/last)"
+@info "myocardium plateau $(round(plateau,digits=1)) HU; using z $ZR (plateau minus first/last)"
 
-# ── decode: poly2 -> noise-weighted coupled Huber-TV -> simplex once ─────────────────
-FW = fill(NaN,size(lab)); FL = fill(NaN,size(lab)); FP = fill(NaN,size(lab))
-for z in axes(lab,3)
-    h70 = @view H70[:,:,z]; h150 = @view H150[:,:,z]
-    rl = zeros(size(h70)); rp = zeros(size(h70))
-    wl = zeros(size(h70)); wp = zeros(size(h70)); val = falses(size(h70))
-    for i in eachindex(h70)
-        (GLO <= h70[i] <= GHI) || continue
-        f0, σ = wlp_sigma_f(h70[i], h150[i], MODEL, decode_raw)
-        any(isnan, f0) && continue
-        rl[i]=f0[2]; rp[i]=f0[3]; wl[i]=1/σ[2]^2; wp[i]=1/σ[3]^2; val[i]=true
-    end
-    tl, tp = wlp_tv!(rl, rp, wl, wp, val; λ=wlp_lambda_map(MODEL, rl, rp, val), iters=TVIT, eps=TVEPS)
-    fwz = @view FW[:,:,z]; flz = @view FL[:,:,z]; fpz = @view FP[:,:,z]
-    for i in eachindex(h70)
-        val[i] || continue
-        fwz[i], flz[i], fpz[i] = wlp_simplex(tl[i], tp[i])
-    end
-end
+FW, FL, FP = pcat_decode(H70, H150, MODEL)
 
-# ── geometric partial-volume avoidance: erode the union of ALL adipose ───────────────
-# Erode against NON-fat tissue only. Shell-to-shell boundaries carry no meaningful contrast
-# (adjacent shells differ by ~0.005 in lipid fraction), so eroding between them would just
-# throw pixels away.
-function erode2(mask::BitMatrix, n::Int)
-    n <= 0 && return mask
-    m = copy(mask)
-    for _ in 1:n
-        p = copy(m)
-        @inbounds for j in 2:size(m,2)-1, i in 2:size(m,1)-1
-            m[i,j] = p[i,j] & p[i-1,j] & p[i+1,j] & p[i,j-1] & p[i,j+1]
-        end
-        m[1,:] .= false; m[end,:] .= false; m[:,1] .= false; m[:,end] .= false
-    end
-    m
-end
-allfat = ((lab .>= 40) .& (lab .<= 75)) .| ((lab .>= 88) .& (lab .<= 127)) .| (lab .== 29)
-FATE = falses(size(allfat))
-for z in axes(allfat,3); FATE[:,:,z] = erode2(BitMatrix(allfat[:,:,z]), ERODE); end
-@info "PV erosion $ERODE vox: $(count(allfat)) -> $(count(FATE)) adipose pixels"
+# ── geometric partial-volume avoidance ───────────────────────────────────────────────
+fe = pcat_fat_erode(lab, ERODE); FATE = fe.mask
+@info "PV erosion $ERODE vox: $(fe.n_before) -> $(fe.n_after) adipose pixels"
 
 # ── per (shell, group) statistics ────────────────────────────────────────────────────
 rows = NamedTuple[]
@@ -163,7 +86,6 @@ for g in ("healthy","diseased"), k in 1:NSHELL
     # different statistics and both are reported; never collapse them into one "sigma". The TV
     # stage correlates neighbouring voxels, so this standard error is a LOWER bound on the true
     # uncertainty of the region mean.
-    sem(v) = std(v) / sqrt(length(v))
     mm(f) = hasmmd ? f() : NaN            # MMD fields are NaN when only the clinical arm survives
     push!(rows, (group=g, shell=k, n_geom=length(idx), n_pv=length(pv), n_gate=length(gt),
                  gt_w=t[1], gt_l=t[2], gt_p=t[3], truthHU=truthHU[labs[1]],
@@ -203,10 +125,6 @@ nmiss > 0 && @printf("  %d of %d (group, shell) regions had fewer than %d voxels
                      nmiss, 2*NSHELL, NMIN_TABLE)
 isempty(srows) && error("no region survives shell >= $SHELL_MIN and n_PV >= $NMIN_STAT — loosen the floors")
 
-ccc(x,y) = begin
-    mx,my = mean(x),mean(y)
-    2mean((x.-mx).*(y.-my)) / (mean((x.-mx).^2)+mean((y.-my).^2)+(mx-my)^2)
-end
 println("\nMMD accuracy — geometric PV avoidance only, erode $ERODE px ($(round(ERODE*PX_MM,digits=2)) mm)")
 println("  reported over $(length(srows)) of $(length(rows)) tabulated regions " *
         "(shell >= $SHELL_MIN and n_PV >= $NMIN_STAT)")
