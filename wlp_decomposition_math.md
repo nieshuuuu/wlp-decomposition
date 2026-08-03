@@ -217,7 +217,7 @@ point $(f_w, f_l, f_p)$ on the 2-simplex $f_w+f_l+f_p=1$ — also two free coord
 water-referenced problem with $\theta = (f_l, f_p)$,
 
 $$
-m - p_w = G\,\theta + \varepsilon ,
+m - p_w = G\,\theta \pm \sigma ,
 \qquad
 G = \big[\,p_l - p_w \ \big|\ p_p - p_w\,\big]
 = \begin{pmatrix} p_l(70) & p_p(70) \\ p_l(150) & p_p(150) \end{pmatrix} ,
@@ -469,7 +469,7 @@ so Σ is a tilted ellipse.](assets/fig2_noise.png)
 
 Equation (3) says a noiseless mixture lands *inside* the triangle $\{f_w, f_l, f_p \ge 0\}$. A noisy
 measurement need not: the decode (10) divides three independently-fit surfaces by their sum, so
-a voxel scattered off the manifold by $\varepsilon$ can produce a **negative** fraction — a
+a voxel scattered off the manifold by the $\pm\sigma$ measurement scatter can produce a **negative** fraction — a
 composition that does not physically exist. This is not rare. On the 129 spanning test ROIs, **27.8 % of
 individual voxels decode to an infeasible composition** ($f_w < 0$ in 16 %, $f_p < 0$ in 7 %,
 $f_l < 0$ in 5 %; the most negative reaches $f_w = -0.94$). The decode as written simply passes
