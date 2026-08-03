@@ -156,26 +156,61 @@ begin
     ash,9,Woodard 1986,79.8,0.095,figure,healthy
     ash,9,Woodard 1986,79.85,0.225,figure,healthy
     """
-    function draw_wlp(seed, n; csv=IOBuffer(ADIPOSE_CSV))
+    # ── the adipose data, COMPLETED — the single home of the generative parameters ───────────────
+    # Woodard Fig. 1 tabulates lipid plus ONE component per row, so a study is completed by CLOSURE:
+    # lipid+water ⇒ protein is the remainder, lipid+protein ⇒ water is. Validated on the 4 studies
+    # that report both (closure − direct = +1.00, +0.55, −0.64, −2.81 mass %: unbiased, scatter ≈1.6 pp).
+    # Ash (0.05–0.95 mass %) has no basis material ⇒ dropped, and the (w,l,p) triple renormalised.
+    # Three things this fixes, all of which the row-level fit got wrong:
+    #  (a) SELECTION — the protein share q=p/(100−l) is now fitted on all 43 completable studies, not
+    #      only the 18 that print protein directly. Those are systematically low (q 0.129±0.099 vs
+    #      0.206±0.166 by closure) and using them alone discarded 25 of 43 studies.
+    #  (b) WEIGHTING — rows repeating one component inside a study are averaged first and the lipid
+    #      KDE is built per STUDY, not per row: per-row weighting counted Woodard 1986 at lipid 70.0
+    #      three times, and Forbes 1953/1956, Pawan & Clode 1960 and Baker 1969 twice or three times.
+    #  (c) the lipid draw is REJECT-resampled into [50,99] by `draw_wlp`, never clamped — clamping is
+    #      not truncation, it piles 1.6 % of the mass ON the two endpoints (a spike at f_l ≈ 0.52).
+    # Consumed by BOTH `draw_wlp` and the generator-check figure, so the density drawn there is by
+    # construction the density sampled here — accounting: 59 rows → 56 kept → 48 studies → 43 completable.
+    function adipose_studies(csv=IOBuffer(ADIPOSE_CSV))
         raw=readdlm(csv,','; header=false); hdr=string.(raw[1,:]); rows=raw[2:end,:]
-        ci(x)=findfirst(==(x),hdr); cc,cl,cp,cs=ci("component"),ci("lipid_pct"),ci("component_pct"),ci("state")
+        ci(x)=findfirst(==(x),hdr); cc,cst,cso,cl,cp,cs=ci("component"),ci("study"),ci("source"),ci("lipid_pct"),ci("component_pct"),ci("state")
         keep(i)=string(rows[i,cs]) in ADI && Float64(rows[i,cl])≥50
-        L=[Float64(rows[i,cl]) for i in axes(rows,1) if keep(i)]; sl=Float64[];sp=Float64[]
-        for i in axes(rows,1);(keep(i)&&string(rows[i,cc])=="protein")||continue;push!(sl,Float64(rows[i,cl]));push!(sp,Float64(rows[i,cp]));end
-        rng=MersenneTwister(seed); bwL=std(L)*length(L)^(-1/5); q=sp./(100 .-sl); z=log.(q./(1 .-q)); μz,σz=mean(z),std(z)
-        [(l=clamp(L[rand(rng,1:length(L))]+bwL*randn(rng),50.,99.);qq=1/(1+exp(-(μz+σz*randn(rng))));p=qq*(100-l);mass_to_vol(100-l-p,l,p)) for _ in 1:n]
+        grp=Dict{Tuple{String,String,Float64},Dict{String,Vector{Float64}}}()
+        for i in axes(rows,1); keep(i)||continue
+            k=(string(rows[i,cst]),string(rows[i,cso]),Float64(rows[i,cl]))
+            push!(get!(get!(grp,k,Dict{String,Vector{Float64}}()),string(rows[i,cc]),Float64[]),Float64(rows[i,cp])); end
+        S=NamedTuple[]
+        for (st,so,l) in sort!(collect(keys(grp)))                 # sorted ⇒ the draw stream is data, not hash order
+            d=grp[(st,so,l)]; avg(c)=haskey(d,c) ? mean(d[c]) : nothing
+            w,p,ash=avg("water"),avg("protein"),something(avg("ash"),0.0)
+            (w===nothing && p===nothing) && continue               # lipid+ash only (5 Woodard groups) ⇒ w/p split unknown
+            w===nothing && (w=100-l-p-ash); p===nothing && (p=100-l-w-ash)
+            (w<0||p<0) && continue                                 # none, once repeated rows are averaged
+            push!(S,(l=l,w=w,p=p,q=p/(100-l),direct=haskey(d,"protein"),vol=mass_to_vol(w,l,p))); end
+        L=sort(unique(s.l for s in S)); z=[log(s.q/(1-s.q)) for s in S]   # exact lipid ties are figure-digitization ties
+        (studies=S, L=L, bw=std(L)*length(L)^(-1/5), μz=mean(z), σz=std(z))
+    end
+    const ADIPOSE = adipose_studies()          # 43 studies · L=40 distinct lipid values · bw=4.69 · μz=-1.85 σz=0.98
+    # Smoothed bootstrap on lipid × logit-normal on the protein share of the non-lipid remainder,
+    # pushed through mass→volume. The lipid draw is rejected and redrawn until it lands in [50,99].
+    function draw_wlp(seed, n; A=ADIPOSE)
+        rng=MersenneTwister(seed); nL=length(A.L)
+        [(l=A.L[rand(rng,1:nL)]+A.bw*randn(rng); while !(50≤l≤99); l=A.L[rand(rng,1:nL)]+A.bw*randn(rng); end;
+          p=(100-l)/(1+exp(-(A.μz+A.σz*randn(rng)))); mass_to_vol(100-l-p,l,p)) for _ in 1:n]
     end
     function diverse_comps(seed, n)
         rng=MersenneTwister(seed); out=NTuple{3,Float64}[]
         for _ in 1:n; fl=0.05+0.9*rand(rng);fp=0.3*rand(rng);fw=1-fl-fp; fw<0.02&&(fl-=0.02-fw;fw=0.02); push!(out,(fw,fl,fp)); end
         out
     end
-    md"`draw_wlp` (physiological test compositions — Woodard adipose KDE) · `diverse_comps` (calibration + spanning stress test)"
+    md"`adipose_studies` → `ADIPOSE` (43 Woodard studies completed by closure; the lipid KDE + logit-normal fit, defined once) · `draw_wlp` (physiological test compositions) · `diverse_comps` (calibration + spanning stress test)"
 end
 
 # ╔═╡ aaaa0029-0000-4000-8000-000000000029
-# Woodard & White 1986 Fig. 1, reproduced from the inlined ADIPOSE_CSV — this is the data
-# `draw_wlp` fits its KDE to, plotted so the table is visible without an external file.
+# Woodard & White 1986 Fig. 1, reproduced from the inlined ADIPOSE_CSV — the RAW rows, plotted so the
+# table is visible without an external file. `draw_wlp` does not fit these rows: it fits the STUDIES
+# `adipose_studies` completes out of them (fig_kde_generator_check, next cell).
 # Colour = component, marker = provenance (● tabulated value, ✚ digitized from the figure).
 let f=CM.Figure(size=(900,480))
     raw=readdlm(IOBuffer(ADIPOSE_CSV),','; header=false); hdr=string.(raw[1,:]); rows=raw[2:end,:]
@@ -192,6 +227,56 @@ let f=CM.Figure(size=(900,480))
     CM.axislegend(ax;position=:rt,framevisible=false,labelsize=9)
     CM.Label(f[0,:],"Adipose composition vs lipid fraction — Woodard & White 1986 Fig. 1 · $(size(rows,1)) points, 7 studies · ● tabulated  ✚ digitized";fontsize=12,font=:bold)
     safe_save(joinpath(ASSET,"fig1_adipose_composition.png"),f); f
+end
+
+# ╔═╡ aaaa0035-0000-4000-8000-000000000035
+# Does `draw_wlp` reproduce the adipose data it is fitted to? The generator is a smoothed bootstrap
+# (lipid) × logit-normal (protein share of the remainder) pushed through mass→volume, so it has no
+# closed form in (f_w,f_l,f_p): the check has to be a pushforward, not a formula.
+# LEFT: the drawn cloud with the 43 completed studies on top. RIGHT: each marginal against the EXACT
+# generative density, obtained by quadrature over the generator's two latents (l, z) on a 900×900
+# grid — the analytic KDE and logit-normal weights carried through the deterministic map and binned.
+# That is the true pushforward, not a curve fitted to the sample, so a histogram that departs from it
+# is a sampling bug rather than a smoothing artifact. The lipid latent is REJECT-resampled into
+# [50,99], so its density is the KDE truncated and RENORMALISED — no atoms on the endpoints, which is
+# exactly what changed when the clamp came out (clamping left 1.6 % of the mass sitting on 50 and 99).
+# Parameters come from ADIPOSE, never recomputed here: the figure cannot drift from the sampler.
+let f=CM.Figure(size=(1420,848)), A=ADIPOSE, NDRAW=4000
+    gen=draw_wlp(20260708,NDRAW)                     # same seed as §6's envelope draw ⇒ an exact prefix of that stream
+    G=ntuple(c->[x[c] for x in gen],3); R=ntuple(c->[s.vol[c] for s in A.studies],3)
+    EDG=(collect(range(0,0.50;length=46)),collect(range(0.45,1.0;length=46)),collect(range(0,0.30;length=46)))
+    ls=range(50,99;length=900); zs=range(A.μz-5A.σz,A.μz+5A.σz;length=900)
+    wl=[mean(exp.(-0.5.*((l.-A.L)./A.bw).^2)) for l in ls]; wl./=sum(wl)   # KDE truncated to [50,99], renormalised = the rejection sampler's law
+    wz=[exp(-0.5*((z-A.μz)/A.σz)^2) for z in zs]; wz./=sum(wz)
+    dens=[zeros(length(e)-1) for e in EDG]
+    for (i,l) in enumerate(ls), (j,z) in enumerate(zs)
+        wg=wl[i]*wz[j]; wg<1e-14 && continue
+        p=(100-l)/(1+exp(-z)); v=mass_to_vol(100-l-p,l,p)
+        for (k,e) in enumerate(EDG)
+            b=searchsortedlast(e,v[k]); (1≤b≤length(e)-1) && (dens[k][b]+=wg/(e[b+1]-e[b])); end
+    end
+    gl=f[1,1]=CM.GridLayout(); gr=f[1,2]=CM.GridLayout(); CM.colsize!(f.layout,1,CM.Relative(0.5))
+    ax3=CM.Axis3(gl[1,1];xlabel="f_w (water)",ylabel="f_l (lipid)",zlabel="f_p (protein)",
+        azimuth=1.13π,elevation=0.14π,xreversed=true,titlesize=12,
+        title="$(NDRAW) draws (colour = f_l)   ◆ = $(length(A.studies)) completed Woodard studies")
+    CM.scatter!(ax3,G[1],G[2],G[3];color=G[2],colormap=:turbo,markersize=5.5,alpha=0.8)
+    CM.scatter!(ax3,R[1],R[2],R[3];color=:black,marker=:diamond,markersize=16,strokecolor=:white,strokewidth=1.0)
+    CM.Colorbar(gl[2,1];colormap=:turbo,limits=extrema(G[2]),label="f_l  (lipid volume fraction)",
+        vertical=false,height=11,flipaxis=false)
+    CM.rowsize!(gl,2,CM.Fixed(46))
+    for (k,nm) in enumerate(("f_w  water","f_l  lipid","f_p  protein"))
+        e=EDG[k]; ctr=(e[1:end-1].+e[2:end])./2
+        ax=CM.Axis(gr[k,1];xlabel=nm,ylabel="density",title="marginal $nm",titlesize=11,limits=((e[1],e[end]),nothing))
+        CM.hist!(ax,G[k];bins=e,normalization=:pdf,color=(:steelblue,0.6),strokewidth=0.4,strokecolor=:white)
+        CM.lines!(ax,ctr,dens[k];color=CM.RGBf(0.45,0.10,0.62),linewidth=2.8,label="generative density (analytic pushforward)")
+        CM.scatter!(ax,R[k],fill(-0.030maximum(dens[k]),length(R[k]));marker=:vline,markersize=11,color=(:black,0.75),
+            label="completed studies (n=$(length(R[k])))")
+        CM.vlines!(ax,mean(R[k]);color=:black,linewidth=2.5,label="real-data mean")
+        CM.vlines!(ax,mean(G[k]);color=:red,linestyle=:dash,linewidth=2.5,label="sample mean")
+        k==1 && CM.axislegend(ax;position=:rt,framevisible=false,labelsize=9)
+    end
+    CM.Label(f[0,:],"draw_wlp generator check — smoothed bootstrap over Woodard & White 1986 adipose (lipid ≥ 50 %), pushed to volume fractions\n$(length(A.studies)) studies completed by closure ($(count(s->s.direct,A.studies)) report protein directly, $(count(s->!s.direct,A.studies)) by closure) · lipid KDE on $(length(A.L)) distinct values, Scott bandwidth $(round(A.bw,digits=2)) mass % · logit-normal μ=$(round(A.μz,digits=2)) σ=$(round(A.σz,digits=2))";fontsize=12,font=:bold)
+    safe_save(joinpath(ASSET,"fig_kde_generator_check.png"),f); f
 end
 
 # ╔═╡ aaaa0009-0000-4000-8000-000000000009
@@ -392,10 +477,11 @@ begin
     const PCACHE = joinpath(DATA, "wlp_phys_cache_$(PTAG).jls")    # PHYSIOLOGICAL-range held-out test (5 circular + 4 sector)
     const CORE_RPX = round(Int, INS_R/RECON_PX_MM - EROSION_PX)   # eroded interior core ≈ 225 mm²
     const IFL = 0.85
-    # One thorax acquisition → n eroded insert cores. `gen` is the composition DISTRIBUTION and is the only
-    # thing that differs between the spanning set (diverse_comps, uniform over the triangle) and the
-    # physiological set (draw_wlp, Woodard adipose KDE): same geometry, same counts, same one-seed-per-sim
-    # discipline, so the two sets are a controlled comparison of the distribution alone.
+    # One thorax acquisition → n eroded insert cores. `gen` is the composition DISTRIBUTION: it is what
+    # separates the spanning set (diverse_comps, uniform over the triangle) from the physiological set
+    # (draw_wlp, Woodard adipose KDE). Geometry, ROI count and per-ROI voxel counts are IDENTICAL; the
+    # two sets differ in the distribution PLUS an independent noise draw (disjoint sim seeds), so the
+    # comparison isolates the distribution up to one scan's worth of noise, not to zero.
     _cores(seed, cseed; gen=diverse_comps, n=NHEART, sectors=nothing, rpx=CORE_RPX) = begin
         comps = gen(cseed, n); ph = build_thorax(comps; sectors=sectors); acq = run_acq(ph.gpu; seed=seed)
         lc = Dict(ROD0-1+k => comps[k] for k in 1:n); r = collect_rois(acq, ph.cpu, lc; radius_px=rpx).rois
@@ -453,10 +539,12 @@ begin
 
     # ── physiological-range held-out test ────────────────────────────────────────────────────────
     # The SAME 5 circular + 4 sector geometry and the SAME 65 + 64 = 129 ROI count as the spanning
-    # test above, with only the composition distribution changed (draw_wlp instead of diverse_comps).
-    # Two sets differing in exactly one factor ⇒ any accuracy difference is attributable to that
-    # factor. It is simulated rather than subset out of the spanning set because almost none of the
-    # spanning ROIs are physiologically plausible (n_span_phys, measured below).
+    # test above, with the composition distribution changed (draw_wlp instead of diverse_comps).
+    # Two sets differing in one factor PLUS an independent noise draw — the sim seeds are disjoint
+    # (301-305/601,602,605,606 here vs 201-205/401,402,405,406 there), so the noise realisations are
+    # not shared and an accuracy difference is attributable to the distribution only up to one scan's
+    # noise. It is simulated rather than subset out of the spanning set because almost none of the
+    # spanning ROIs fall in the physiological range (n_span_phys, measured below).
     # Seeds are disjoint from every other stream in the notebook: comp seeds 81260709‑13 / 60260709‑12,
     # sim seeds 301‑305 / 601,602,605,606. (Sector sim seeds are NOT 501,502,505,506 — 504/506/509/512
     # are taken by the integrated-HU size series at `seed=Int(round(500+r))`.)
@@ -823,8 +911,11 @@ begin
             lamr = lambda === :model ? lambda_map(s.P.f0) : lambda
             fl,fp = (lamr isa Number && lamr≤0) ? (s.P.f0[2],s.P.f0[3]) :
                     tv_coupled(s.P.f0[2],s.P.f0[3],s.P.gate; lambda=lamr,w=s.P.w,simplex=simplex)
-            D=(map((a,b)-> isnan(a) ? NaN : max(1-a-b, 0.0), fl,fp), fl, fp)
-            R=(map((a,b)-> isnan(a) ? NaN : max(1-a-b, 0.0), s.P.f0[2],s.P.f0[3]), s.P.f0[2], s.P.f0[3])  # RAW decode
+            # NO max(.,0) here: a one-sided projection ahead of the ROI mean below is exactly the
+            # Jensen bias §5.3 refuses. It is inert on the delivered path (simplex=:once already
+            # gives f_l+f_p≤1) but live at λ≤0, where it moved the raw f_w slope 1.009→0.903.
+            D=(map((a,b)-> isnan(a) ? NaN : 1-a-b, fl,fp), fl, fp)
+            R=s.P.f0                                                  # RAW decode — f0[1] IS the f_w channel (decode normalises), never re-clamped
             for k in 1:s.nins
                 ci=s.cores[k]; isempty(ci)&&continue
                 v=[Float64[D[c][I] for I in ci if isfinite(D[c][I])] for c in 1:3]
@@ -896,7 +987,7 @@ begin
 
 **Out-of-triangle** (spanning set) — $(round(100nvox_out/nvox_all,digits=1))% of per-voxel decodes ($(nvox_out)/$(nvox_all)) land outside the W/L/P simplex, as expected when noise scatters a near-edge composition; they are *not* rectified per-voxel. Only $(nroi_out)/$(length(allrois)) ROI *means* land outside, and those go through the noise-ellipse MLE projection.
 
-**Held-out tests — two composition distributions, one geometry.** Physiological (`draw_wlp`, the Woodard adipose KDE): n=$(length(pdrois)) ($(count(==(:circular),pgeomtag)) circular + $(count(==(:sector),pgeomtag)) sector), true f\\_l spread sd=$(round(pml.sd_t,digits=3)) — the deployment-relevant set. Spanning (`diverse_comps`, uniform over the triangle): n=$(length(drois)) ($(count(==(:circular),geomtag)) circular + $(count(==(:sector),geomtag)) sector), sd=$(round(ml.sd_t,digits=3)) — a stress test, of which only $(n_span_phys)/$(length(allrois)) ROIs are physiologically plausible at all. Both are scored in §8 through the same delivered estimator: per-voxel decode + σ\\_f Huber-TV at the global λ=$(TV_LAMBDA), simplex=`:$(TV_SIMPLEX)`. The λ(f̂) surface (log₁₀λ = $(round(LM_C[1],digits=2)) + $(round(LM_C[2],digits=2))·f\\_l + $(round(LM_C[3],digits=2))·f\\_p) is fitted and reported in §6.5, not used here.
+**Held-out tests — two composition distributions, one geometry.** Physiological (`draw_wlp`, the Woodard adipose KDE): n=$(length(pdrois)) ($(count(==(:circular),pgeomtag)) circular + $(count(==(:sector),pgeomtag)) sector), true f\\_l spread sd=$(round(pml.sd_t,digits=3)) — the deployment-relevant set. Spanning (`diverse_comps`, uniform over the triangle): n=$(length(drois)) ($(count(==(:circular),geomtag)) circular + $(count(==(:sector),geomtag)) sector), sd=$(round(ml.sd_t,digits=3)) — a stress test, of which at most $(n_span_phys)/$(length(allrois)) ROIs are physiologically plausible — an upper bound, since the test is the *marginal* per-fraction 95% box of `draw_wlp`, a superset of the joint region. Both are scored in §8 through the same delivered estimator: per-voxel decode + σ\\_f Huber-TV at the global λ=$(TV_LAMBDA), simplex=`:$(TV_SIMPLEX)`. The λ(f̂) surface (log₁₀λ = $(round(LM_C[1],digits=2)) + $(round(LM_C[2],digits=2))·f\\_l + $(round(LM_C[3],digits=2))·f\\_p) is fitted and reported in §6.5, not used here.
 """)
 end
 
@@ -1611,23 +1702,35 @@ end
 # physiological (draw_wlp), the deployment headline; row 2 = spanning (diverse_comps), the stress
 # test. RMSE is comparable across rows; CCC is NOT — it is a function of the true-value spread, so
 # that spread is printed beside every CCC. RMSE leads each annotation for the same reason.
-let f=CM.Figure(size=(1300,900))
+# LAYOUT: the panels must be square (recovered-vs-true ⇒ the identity line has to read at 45°), and a
+# free figure size cannot honour that — Makie shrinks an aspect-locked axis inside its cell and leaves
+# the slack as whitespace, which is what squeezed these panels to ~220 px and pushed the CCC line past
+# the axis frame. So the three panel columns are pinned to the row height with colsize!(Aspect(1,1))
+# and the figure is resized to the layout: the squares set the canvas instead of floating in it. The
+# annotation is one label per line for the same reason — nothing may depend on the panel being wide.
+let f=CM.Figure(size=(1300,860))
+    gp = f[2,1] = CM.GridLayout()
     SETS=((nm="physiological\n(draw_wlp) — headline", g=pgeomtag,
            c=((ptfw,ppfw,pmw,psemfw,"f_w"),(ptfl,ppfl,pml,psemfl,"f_l"),(ptfp,ppfp,pmp,psemfp,"f_p"))),
           (nm="spanning\n(diverse_comps) — stress test", g=geomtag,
            c=((tfw,pfw,mw,semfw,"f_w"),(tfl,pfl,ml,semfl,"f_l"),(tfp,pfp,mp,semfp,"f_p"))))
     for (row,S) in enumerate(SETS)
-        CM.Label(f[row,0], S.nm; rotation=pi/2, font=:bold, fontsize=12)
+        CM.Label(gp[row,0], S.nm; rotation=pi/2, font=:bold, fontsize=12, tellheight=false)
         for (col,(t,p,mt,sem,nm)) in enumerate(S.c)
-            lo=min(minimum(t),minimum(p));hi=max(maximum(t),maximum(p))
-            ax=CM.Axis(f[row,col];xlabel="true $nm",ylabel=(col==1 ? "recovered" : ""),title=nm,aspect=CM.DataAspect(),limits=(lo,hi,lo,hi))
+            lo=min(minimum(t),minimum(p));hi=max(maximum(t),maximum(p)); d=0.04*(hi-lo)
+            ax=CM.Axis(gp[row,col];xlabel="true $nm",ylabel=(col==1 ? "recovered" : ""),title=nm,titlesize=12,
+                       aspect=CM.DataAspect(),limits=(lo-d,hi+d,lo-d,hi+d))
             CM.lines!(ax,[lo,hi],[lo,hi];color=:gray,linestyle=:dash)
             CM.errorbars!(ax,t,p,sem;color=(:black,0.55),whiskerwidth=8,linewidth=1.2)   # capped error bars, all 3 materials
             CM.scatter!(ax,t,p;color=[g==:circular ? :steelblue : :orange for g in S.g],markersize=8)
-            CM.text!(ax,lo+0.03*(hi-lo),hi-0.05*(hi-lo);text=@sprintf("RMSE %.3f\nCCC %.3f  (sd true %.3f)\nslope %.2f\nR² %.3f",mt.rmse,mt.ccc,mt.sd_t,mt.slope,mt.r2),align=(:left,:top),fontsize=11)
+            CM.text!(ax,0.03,0.97;space=:relative,align=(:left,:top),fontsize=10,
+                text=@sprintf("RMSE   %.3f\nCCC    %.3f\n  sd(true) %.3f\nslope  %.2f\nR²     %.3f",mt.rmse,mt.ccc,mt.sd_t,mt.slope,mt.r2))
         end
     end
-    CM.Label(f[0,:],"Recovered vs true — n=$(length(pdrois)) ROIs per set ($(count(==(:circular),pgeomtag)) circular + $(count(==(:sector),pgeomtag)) sector), identical geometry, identical DELIVERED estimator (per-voxel decode + σ_f Huber-TV λ=$(TV_LAMBDA), simplex=:$(TV_SIMPLEX), eroded-core pool); only the composition distribution differs · blue=circular, orange=sector\nCompare RMSE between rows, never CCC: CCC ≈ 2·sd_true²/(2·sd_true² + RMSE²) rises with the spread of the truth set, which is printed beside it · error bars = SE of the ROI mean from the RAW decode, n_eff = N/$(round(acf_len,digits=1)) (correlated noise) — NOT std of the TV'd map";fontsize=12,font=:bold)
+    for col in 1:3; CM.colsize!(gp,col,CM.Aspect(1,1.0)); end
+    CM.colgap!(gp,14); CM.rowgap!(gp,10)
+    CM.Label(f[1,1],"Recovered vs true — n=$(length(pdrois)) ROIs per set ($(count(==(:circular),pgeomtag)) circular + $(count(==(:sector),pgeomtag)) sector), identical geometry, identical DELIVERED estimator\n(per-voxel decode + σ_f Huber-TV λ=$(TV_LAMBDA), simplex=:$(TV_SIMPLEX), eroded-core pool); the composition distribution differs, plus an independent noise draw · blue=circular, orange=sector\nCompare RMSE between rows, never CCC: CCC ≈ 2·sd_true²/(2·sd_true² + RMSE²) rises with the spread of the truth set, which is printed beside it · error bars = SE of the ROI mean from the RAW decode, n_eff = N/$(round(acf_len,digits=1)) (correlated noise) — NOT std of the TV'd map";fontsize=11,font=:bold,justification=:center,lineheight=1.2)
+    CM.rowgap!(f.layout,6); CM.resize_to_layout!(f)
     safe_save(joinpath(ASSET,"fig5_scatter.png"),f); f
 end
 
@@ -1658,10 +1761,12 @@ $(count(==(:sector),pgeomtag)) sector):
 | f_lipid | **$(round(pml.rmse,digits=3))** | $(round(pml.ccc,digits=3)) | $(round(pml.sd_t,digits=3)) | $(round(pml.slope,digits=2)) |
 | f_protein | **$(round(pmp.rmse,digits=3))** | $(round(pmp.ccc,digits=3)) | $(round(pmp.sd_t,digits=3)) | $(round(pmp.slope,digits=2)) |
 
-**Spanning range — a stress test, not the headline.** Same geometry, same insert count, same estimator; only
-the composition distribution differs (`diverse_comps`, uniform over the whole W/L/P triangle). Only
-$(n_span_phys)/$(length(allrois)) of its ROIs are physiologically plausible at all, which is why the
-physiological set is simulated rather than subset out of this one:
+**Spanning range — a stress test, not the headline.** Same geometry, same insert count, same estimator; the
+composition distribution differs (`diverse_comps`, uniform over the whole W/L/P triangle), plus an independent
+noise draw (disjoint sim seeds). At most
+$(n_span_phys)/$(length(allrois)) of its ROIs are physiologically plausible: that count is an UPPER BOUND, because
+the test is the *marginal* per-fraction 95 % box of `draw_wlp`, a superset of the joint physiological region. Which
+is why the physiological set is simulated rather than subset out of this one:
 
 | fraction | RMSE | CCC | sd(true) | slope |
 |---|---|---|---|---|
@@ -1781,6 +1886,7 @@ only for linear/FBP recon, so a clinical DLIR/QIR transfer must re-earn it empir
 # ╟─aaaa0007-0000-4000-8000-000000000007
 # ╟─aaaa0008-0000-4000-8000-000000000008
 # ╟─aaaa0029-0000-4000-8000-000000000029
+# ╟─aaaa0035-0000-4000-8000-000000000035
 # ╟─aaaa0009-0000-4000-8000-000000000009
 # ╟─aaaa0010-0000-4000-8000-000000000010
 # ╟─aaaa0030-0000-4000-8000-000000000030
