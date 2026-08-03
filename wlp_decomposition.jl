@@ -30,7 +30,7 @@ md"""
 Recover the **volumetric fractions** ``(f_w, f_l, f_p)`` of water/lipid/protein mixtures from dual-energy CT
 on a **stadium QRM-thorax phantom** (two lungs split by a mediastinal muscle column,
 ribs, spine, and a heart cavity holding the material inserts). Everything is inline (the only data file is the
-Woodard adipose CSV for the prior): mix materials by volume fraction, simulate 80/140-kVp DECT with
+Woodard adipose table, inlined and used to draw the physiological test compositions): mix materials by volume fraction, simulate 80/140-kVp DECT with
 [BasisSimulator.jl](https://github.com/MolloiLab/BasisSimulator.jl) **(v0.8.0, `:dd_fast`)**, synthesize VMI at
 **70 and 150 keV** (the `WLP_PAIR` knob; 150 keV is a clinically standard VMI), and invert.
 
@@ -43,7 +43,10 @@ Woodard adipose CSV for the prior): mix materials by volume fraction, simulate 8
    with a **local muscle background** recovers the lipid that partial volume spreads past the visible edge — the
    quantity the object-extent measure under-reports for small fat.
 
-**Validation:** calibrate on packed circular inserts; test on **held-out circular + sector** geometry.
+**Validation:** calibrate on packed circular inserts; test on **held-out circular + sector** geometry under **two
+composition distributions on identical geometry** — a *physiological* set from the Woodard adipose data
+(the deployment-relevant headline) and a *spanning* set covering the whole W/L/P triangle (a stress test whose
+CCC is spread-inflated).
 
 !!! warning "Requires BasisSimulator v0.8.0 (`:dd_fast`) and a wide, bowtie-free scan geometry"
     The recon must be quantitative (pure lipid −204 vs theoretical −213, <5%). The 350 mm fat ring also needs a
@@ -167,12 +170,12 @@ begin
         for _ in 1:n; fl=0.05+0.9*rand(rng);fp=0.3*rand(rng);fw=1-fl-fp; fw<0.02&&(fl-=0.02-fw;fw=0.02); push!(out,(fw,fl,fp)); end
         out
     end
-    md"`draw_wlp` (adipose prior, Woodard KDE) · `diverse_comps` (spanning test set)"
+    md"`draw_wlp` (physiological test compositions — Woodard adipose KDE) · `diverse_comps` (calibration + spanning stress test)"
 end
 
 # ╔═╡ aaaa0029-0000-4000-8000-000000000029
 # Woodard & White 1986 Fig. 1, reproduced from the inlined ADIPOSE_CSV — this is the data
-# `draw_wlp` fits its prior to, plotted so the table is visible without an external file.
+# `draw_wlp` fits its KDE to, plotted so the table is visible without an external file.
 # Colour = component, marker = provenance (● tabulated value, ✚ digitized from the figure).
 let f=CM.Figure(size=(900,480))
     raw=readdlm(IOBuffer(ADIPOSE_CSV),','; header=false); hdr=string.(raw[1,:]); rows=raw[2:end,:]
@@ -180,7 +183,7 @@ let f=CM.Figure(size=(900,480))
     CWv=CM.RGBf(0.231,0.459,0.690); CPv=CM.RGBf(0.757,0.267,0.235); CAv=CM.RGBf(0.50,0.50,0.50)
     ax=CM.Axis(f[1,1];xlabel="lipid (mass %)",ylabel="component (mass %)",limits=(40,92,-2,56))
     CM.vlines!(ax,50;color=:gray,linestyle=:dash)
-    CM.text!(ax,50.8,55;text="→ draw_wlp keeps lipid ≥ 50 %",color=:gray,fontsize=10,align=(:left,:top))
+    CM.text!(ax,50.8,55;text="→ draw_wlp (physiological test comps) keeps lipid ≥ 50 %",color=:gray,fontsize=10,align=(:left,:top))
     for (comp,col) in (("water",CWv),("protein",CPv),("ash",CAv)), (prov,mk) in (("paper",:circle),("figure",:cross))
         s=[i for i in axes(rows,1) if string(rows[i,cc])==comp && string(rows[i,cv])==prov]
         isempty(s) && continue
@@ -322,10 +325,15 @@ begin
     poly2(hl,hh)=[1.0,hl,hh,hl^2,hh^2,hl*hh]; surf(c,hl,hh)=dot(c,poly2(hl,hh))
     quad_sigma(c,H)=c[1]*H^2+c[2]*H+c[3]
     fit_sigma_quad(hu,sig)=(X=hcat(hu.^2,hu,ones(length(hu)));c=X\sig;c[1]<0&&(Xa=hcat(hu,ones(length(hu)));ca=Xa\sig;c=[0.0,ca[1],ca[2]]);c)
+    # For an unbiased, unit-slope estimator CCC = 2σ_t²/(2σ_t² + rmse²): it is a function of the
+    # TRUE-value spread as much as of the error, so a wide test set INFLATES it and a narrow one
+    # deflates it. sd_t therefore travels WITH the ccc it produced — quoting one without the other
+    # is meaningless, and `ccc_at` lets a spread effect be told apart from an accuracy effect.
     function metrics(t,r)
         mt,mr=mean(t),mean(r);st2=mean((t.-mt).^2);sr2=mean((r.-mr).^2);str=mean((t.-mt).*(r.-mr))
-        (ccc=2str/(st2+sr2+(mt-mr)^2),slope=str/st2,int=mr-str/st2*mt,rmse=sqrt(mean((r.-t).^2)),r2=1-sum((r.-t).^2)/sum((t.-mt).^2))
+        (ccc=2str/(st2+sr2+(mt-mr)^2),slope=str/st2,int=mr-str/st2*mt,rmse=sqrt(mean((r.-t).^2)),r2=1-sum((r.-t).^2)/sum((t.-mt).^2),sd_t=sqrt(st2))
     end
+    ccc_at(sd, rmse) = 2sd^2/(2sd^2 + rmse^2)
     # coupled edge-preserving Huber-TV on (f_l,f_p); w = optional σ_f data weight (1/σ_f²). Never Gaussian.
     # λ is ABSOLUTE, weighed against w=1/σ_f² in `den` — so it must be O(w), not O(1). See aaaa0031
     # for the measurement that sets it; noisier data ⇒ smaller w ⇒ TV self-strengthens (that is the point).
@@ -364,15 +372,15 @@ begin
     end
     dpoly_lo(hl,hh)=[0.0,1.0,0.0,2hl,0.0,hh]; dpoly_hi(hl,hh)=[0.0,0.0,1.0,0.0,2hh,hl]
     label_centroid(m2,lab)=(idx=findall(==(UInt8(lab)),m2); (mean(getindex.(idx,1)),mean(getindex.(idx,2))))
-    struct BayesPrior; μ_w::Float64; s_w::Float64; μ_l::Float64; s_l::Float64; α_p::Float64; θ_p::Float64; end
-    bayes_prior_broad(comps;s_wl=0.15,fp_shape=1.2,fp_scale=0.10)=(fw=[c[1] for c in comps];fl=[c[2] for c in comps];BayesPrior(mean(fw),s_wl,mean(fl),s_wl,fp_shape,fp_scale))
-    md"`surf` (calibration) · `fit_sigma_quad` · `metrics` (CCC…) · `tv_coupled` (σ\_f Huber-TV) · `bayes_prior_broad`"
+    md"`surf` (calibration) · `fit_sigma_quad` · `metrics` (RMSE, CCC + the true-value spread that produced it) · `ccc_at` · `tv_coupled` (σ\_f Huber-TV)"
 end
 
 # ╔═╡ aaaa0013-0000-4000-8000-000000000013
 md"""## 6 · Run sims + calibrate + decode (cached)
-4 calibration + 1 map thorax; **5 circular-test + 4 sector-test** held-out (n = 65 + 64 = 129 ROIs); 4 centred
-integrated-HU sims. First run ≈ 20 min on GPU; results cache to `data/wlp_*_cache_70_150.jls`. Delete those to re-sim."""
+4 calibration + 1 circular map + 1 sector map thorax; **two held-out test sets on identical geometry** — 5
+circular + 4 sector each (n = 65 + 64 = 129 ROIs *per set*), one **physiological** (`draw_wlp`) and one
+**spanning** (`diverse_comps`); 4 centred integrated-HU sims. First run ≈ 28 min on GPU; results cache to
+`data/wlp_*_cache_70_150.jls`. Delete those to re-sim."""
 
 # ╔═╡ aaaa0014-0000-4000-8000-000000000014
 begin
@@ -381,13 +389,17 @@ begin
     const TCACHE = joinpath(DATA, "wlp_test_cache_$(PTAG).jls")    # circular held-out test (5 sims)
     const ICACHE = joinpath(DATA, "wlp_int_cache_$(PTAG).jls")
     const SCACHE = joinpath(DATA, "wlp_sect_cache_$(PTAG).jls")
+    const PCACHE = joinpath(DATA, "wlp_phys_cache_$(PTAG).jls")    # PHYSIOLOGICAL-range held-out test (5 circular + 4 sector)
     const CORE_RPX = round(Int, INS_R/RECON_PX_MM - EROSION_PX)   # eroded interior core ≈ 225 mm²
     const IFL = 0.85
-    # one packed-thorax acquisition → NHEART eroded insert cores (shared by calibration + circular test)
-    _cores(seed, cseed) = begin
-        comps = diverse_comps(cseed, NHEART); ph = build_thorax(comps); acq = run_acq(ph.gpu; seed=seed)
-        lc = Dict(ROD0-1+k => comps[k] for k in 1:NHEART); r = collect_rois(acq, ph.cpu, lc; radius_px=CORE_RPX).rois
-        img = (; seed, hu_lo=Array(acq.hu_lo), hu_hi=Array(acq.hu_hi), comps)   # full z-stack CT for raw export (shared geometry ⇒ map_m2 labels)
+    # One thorax acquisition → n eroded insert cores. `gen` is the composition DISTRIBUTION and is the only
+    # thing that differs between the spanning set (diverse_comps, uniform over the triangle) and the
+    # physiological set (draw_wlp, Woodard adipose KDE): same geometry, same counts, same one-seed-per-sim
+    # discipline, so the two sets are a controlled comparison of the distribution alone.
+    _cores(seed, cseed; gen=diverse_comps, n=NHEART, sectors=nothing, rpx=CORE_RPX) = begin
+        comps = gen(cseed, n); ph = build_thorax(comps; sectors=sectors); acq = run_acq(ph.gpu; seed=seed)
+        lc = Dict(ROD0-1+k => comps[k] for k in 1:n); r = collect_rois(acq, ph.cpu, lc; radius_px=rpx).rois
+        img = (; seed, hu_lo=Array(acq.hu_lo), hu_hi=Array(acq.hu_hi), comps)   # full z-stack CT for raw export (shared geometry ⇒ map_m2 / smap_m2 labels)
         ph=nothing; GC.gc(true); (rois=r, img=img)
     end
     # ── calibration (4 sims) + delivered-map thorax ──
@@ -439,6 +451,31 @@ begin
     DS = deserialize(SCACHE); sectrois=DS.sectrois; smap_lo_v,smap_hi_v,smap_m2,scomps = DS.smap_lo_v,DS.smap_hi_v,DS.smap_m2,DS.scomps; sectsims=DS.sectsims
     smid = size(smap_hi_v,3)÷2+1; smap_lo = smap_lo_v[:,:,smid]; smap_hi = smap_hi_v[:,:,smid]   # notebook figures/decode use the 2D mid slice
 
+    # ── physiological-range held-out test ────────────────────────────────────────────────────────
+    # The SAME 5 circular + 4 sector geometry and the SAME 65 + 64 = 129 ROI count as the spanning
+    # test above, with only the composition distribution changed (draw_wlp instead of diverse_comps).
+    # Two sets differing in exactly one factor ⇒ any accuracy difference is attributable to that
+    # factor. It is simulated rather than subset out of the spanning set because almost none of the
+    # spanning ROIs are physiologically plausible (n_span_phys, measured below).
+    # Seeds are disjoint from every other stream in the notebook: comp seeds 81260709‑13 / 60260709‑12,
+    # sim seeds 301‑305 / 601,602,605,606. (Sector sim seeds are NOT 501,502,505,506 — 504/506/509/512
+    # are taken by the integrated-HU size series at `seed=Int(round(500+r))`.)
+    if !isfile(PCACHE)
+        println("── running physiological-range test thorax (5 circular + 4 sector) ──")
+        pcircrois = NamedTuple[]; pcircsims = NamedTuple[]
+        for (si,seed) in enumerate((301,302,303,304,305))
+            c = _cores(seed, 81260708+si; gen=draw_wlp); append!(pcircrois, c.rois); push!(pcircsims, c.img)
+        end
+        psectrois = NamedTuple[]; psectsims = NamedTuple[]
+        for (si,seed) in enumerate((601,602,605,606))
+            c = _cores(seed, 60260708+si; gen=draw_wlp, n=NSECT, sectors=(SECT_NANG,SECT_NRAD), rpx=7)
+            append!(psectrois, c.rois); push!(psectsims, c.img)
+        end
+        serialize(PCACHE, (; pcircrois, pcircsims, psectrois, psectsims))
+    end
+    Dp = deserialize(PCACHE); pcircrois=Dp.pcircrois; pcircsims=Dp.pcircsims; psectrois=Dp.psectrois; psectsims=Dp.psectsims
+    physrois = vcat(pcircrois, psectrois)
+
     # ── calibration: quadratic surface (point accuracy) + AFFINE lipid (integrals) + noise ladder ──
     m_lo_cal=[r.m_lo for r in calrois]; m_hi_cal=[r.m_hi for r in calrois]
     fwc=[r.fw for r in calrois]; flc=[r.fl for r in calrois]; fpc=[r.fp for r in calrois]
@@ -448,7 +485,6 @@ begin
     r2fit(c,y)=1-sum((surf.(Ref(c),m_lo_cal,m_hi_cal).-y).^2)/sum((y.-mean(y)).^2)
     sc_lo=fit_sigma_quad(m_lo_cal,[r.s_lo for r in calrois]); sc_hi=fit_sigma_quad(m_hi_cal,[r.s_hi for r in calrois])
     res_lo=vcat([r.v_lo.-r.m_lo for r in calrois]...); res_hi=vcat([r.v_hi.-r.m_hi for r in calrois]...); ρ=cor(res_lo,res_hi)
-    adipose=draw_wlp(20260708,2000); prior=bayes_prior_broad(adipose)
     decode(a,b)=(x=surf(cw,a,b);y=surf(cl,a,b);z=surf(cp,a,b);s=x+y+z;(x/s,y/s,z/s))
     aff_l(a,b)=cl_aff[1]+cl_aff[2]*a+cl_aff[3]*b
 
@@ -484,6 +520,13 @@ begin
     # NOT here: they come from the delivered estimator via score_rois below, once fullfield/
     # sigma_f_weight exist. One estimator feeds fig5, the §8 table and the model TOML together.
     allrois=vcat(testrois,sectrois)
+    # How far apart the two distributions actually are — measured, not asserted: the fraction of the
+    # SPANNING ROIs that land inside the physiological marginal 95% box. Small ⇒ the physiological set
+    # cannot be recovered by subsetting the spanning one, which is why it is simulated. (This is the
+    # draw that used to feed the dead Bayesian prior; same seed, a job it actually has.)
+    _envelope = draw_wlp(20260708, 20000)
+    _pbox = ntuple(c->(v=sort([x[c] for x in _envelope]); (v[round(Int,0.025*length(v))], v[round(Int,0.975*length(v))])), 3)
+    n_span_phys = count(all(_pbox[c][1] ≤ r[c] ≤ _pbox[c][2] for c in 1:3) for r in ((x.fw,x.fl,x.fp) for x in allrois))
     tfw_c=[r.fw for r in allrois]; tfl_c=[r.fl for r in allrois]; tfp_c=[r.fp for r in allrois]
     pfl_pool=[decode(r.m_lo,r.m_hi)[2] for r in allrois]; ml_pool=metrics(tfl_c,pfl_pool)
 
@@ -756,19 +799,27 @@ begin
     # they are computed once per scan. score_rois is called once per λ by the §6.5 sweep — leaving
     # fullfield in the λ loop meant re-decoding 9 × 512² on every evaluation.
     SECT_CORES = [core_idx(smap_m2, ROD0-1+k, 7) for k in 1:NSECT]
-    TESTSIMS=vcat([(img=s,m2=map_m2, rpx=CORE_RPX,nins=NHEART,geom=:circular,cores=CALCORES)   for s in testsims],
-                  [(img=s,m2=smap_m2,rpx=7,       nins=NSECT, geom=:sector,  cores=SECT_CORES) for s in sectsims])
-    TESTPREP = Vector{Any}(undef, length(TESTSIMS))
-    Threads.@threads for i in eachindex(TESTSIMS)
-        s = TESTSIMS[i]
-        lo=s.img.hu_lo[:,:,_midz(s.img.hu_lo)]; hi=s.img.hu_hi[:,:,_midz(s.img.hu_hi)]
-        f0=fullfield(lo,hi)
-        TESTPREP[i] = (; s..., P=(f0=f0, gate=.!isnan.(f0[2]), w=sigma_f_weight(lo,hi)))
+    # Both held-out sets share these two geometries exactly (only comps differ per scan), so the label
+    # maps and core index lists belong to the GEOMETRY, not the scan — hoisted once and reused by the
+    # spanning prep and the physiological prep alike. Same hoisting rationale as CALPREP above.
+    _sims(cs, ss) = vcat([(img=s,m2=map_m2, rpx=CORE_RPX,nins=NHEART,geom=:circular,cores=CALCORES)   for s in cs],
+                         [(img=s,m2=smap_m2,rpx=7,       nins=NSECT, geom=:sector,  cores=SECT_CORES) for s in ss])
+    function _prep(sims)
+        P = Vector{Any}(undef, length(sims))
+        Threads.@threads for i in eachindex(sims)
+            s = sims[i]
+            lo=s.img.hu_lo[:,:,_midz(s.img.hu_lo)]; hi=s.img.hu_hi[:,:,_midz(s.img.hu_hi)]
+            f0=fullfield(lo,hi)
+            P[i] = (; s..., P=(f0=f0, gate=.!isnan.(f0[2]), w=sigma_f_weight(lo,hi)))
+        end
+        P
     end
-    function score_rois(; lambda=TV_LAMBDA, simplex=TV_SIMPLEX)
-        parts = Vector{Vector{NamedTuple}}(undef, length(TESTPREP))
-        Threads.@threads for i in eachindex(TESTPREP)
-            s = TESTPREP[i]; o = NamedTuple[]
+    TESTSIMS = _sims(testsims,  sectsims);  TESTPREP = _prep(TESTSIMS)   # spanning (diverse_comps)
+    PHYSSIMS = _sims(pcircsims, psectsims); PHYSPREP = _prep(PHYSSIMS)   # physiological (draw_wlp)
+    function score_rois(prep=TESTPREP; lambda=TV_LAMBDA, simplex=TV_SIMPLEX)
+        parts = Vector{Vector{NamedTuple}}(undef, length(prep))
+        Threads.@threads for i in eachindex(prep)
+            s = prep[i]; o = NamedTuple[]
             lamr = lambda === :model ? lambda_map(s.P.f0) : lambda
             fl,fp = (lamr isa Number && lamr≤0) ? (s.P.f0[2],s.P.f0[3]) :
                     tv_coupled(s.P.f0[2],s.P.f0[3],s.P.gate; lambda=lamr,w=s.P.w,simplex=simplex)
@@ -803,6 +854,19 @@ begin
     mw=metrics(tfw,pfw); ml=metrics(tfl,pfl); mp=metrics(tfp,pfp)
     dHU_hi=[abs(mix_hu(pfw[i],pfl[i],pfp[i],EHI)-mix_hu(tfw[i],tfl[i],tfp[i],EHI)) for i in eachindex(tfw)]
 
+    # ── the same estimator, the same geometry, the PHYSIOLOGICAL composition distribution ────────
+    # This is the deployment-relevant score; `drois` above is the spanning stress test. Everything
+    # downstream reads both, so §8, fig5 and the model TOML cannot disagree about either.
+    pdrois=score_rois(PHYSPREP)
+    @assert length(pdrois)==length(physrois) "physiological scorer found $(length(pdrois)) ROIs; cached rois have $(length(physrois))"
+    @assert sort([r.t[2] for r in pdrois])≈sort([r.fl for r in physrois]) "physiological scorer and cached rois disagree on the truth set"
+    pgeomtag=[r.geom for r in pdrois]
+    ptfw=[r.t[1] for r in pdrois]; ptfl=[r.t[2] for r in pdrois]; ptfp=[r.t[3] for r in pdrois]
+    ppfw=[r.p[1] for r in pdrois]; ppfl=[r.p[2] for r in pdrois]; ppfp=[r.p[3] for r in pdrois]
+    psemfw=[r.sem[1] for r in pdrois]; psemfl=[r.sem[2] for r in pdrois]; psemfp=[r.sem[3] for r in pdrois]
+    pmw=metrics(ptfw,ppfw); pml=metrics(ptfl,ppfl); pmp=metrics(ptfp,ppfp)
+    pdHU_hi=[abs(mix_hu(ppfw[i],ppfl[i],ppfp[i],EHI)-mix_hu(ptfw[i],ptfl[i],ptfp[i],EHI)) for i in eachindex(ptfw)]
+
     # ── integrated-HU: EXCESS lipid over local muscle; conservation recovers ∫(f_l−bg) without the boundary ──
     const FIXED_MARGIN_PX = 8.0
     IFAT=(1-IFL-0.05,IFL,0.05); FAT_AFF=aff_l(mix_hu(IFAT...,ELO),mix_hu(IFAT...,EHI))   # affine content; vs IFL = decode bias
@@ -830,9 +894,9 @@ begin
     Markdown.parse("""
 **Calibration** — n=$(length(calrois)) rods, R²(f\\_w surface fit)=**$(round(r2fit(cw,fwc),digits=3))**, inter-energy noise correlation ρ=**$(round(ρ,digits=2))**.
 
-**Out-of-triangle** — $(round(100nvox_out/nvox_all,digits=1))% of per-voxel decodes ($(nvox_out)/$(nvox_all)) land outside the W/L/P simplex, as expected when noise scatters a near-edge composition; they are *not* rectified per-voxel. Only $(nroi_out)/$(length(allrois)) ROI *means* land outside, and those go through the noise-ellipse MLE projection.
+**Out-of-triangle** (spanning set) — $(round(100nvox_out/nvox_all,digits=1))% of per-voxel decodes ($(nvox_out)/$(nvox_all)) land outside the W/L/P simplex, as expected when noise scatters a near-edge composition; they are *not* rectified per-voxel. Only $(nroi_out)/$(length(allrois)) ROI *means* land outside, and those go through the noise-ellipse MLE projection.
 
-**Held-out test** — n=$(length(drois)) ($(count(==(:circular),geomtag)) circular + $(count(==(:sector),geomtag)) sector), scored in §8 through the delivered estimator: per-voxel decode + σ\\_f Huber-TV at the global λ=$(TV_LAMBDA), simplex=`:$(TV_SIMPLEX)`. The λ(f̂) surface (log₁₀λ = $(round(LM_C[1],digits=2)) + $(round(LM_C[2],digits=2))·f\\_l + $(round(LM_C[3],digits=2))·f\\_p) is fitted and reported in §6.5, not used here.
+**Held-out tests — two composition distributions, one geometry.** Physiological (`draw_wlp`, the Woodard adipose KDE): n=$(length(pdrois)) ($(count(==(:circular),pgeomtag)) circular + $(count(==(:sector),pgeomtag)) sector), true f\\_l spread sd=$(round(pml.sd_t,digits=3)) — the deployment-relevant set. Spanning (`diverse_comps`, uniform over the triangle): n=$(length(drois)) ($(count(==(:circular),geomtag)) circular + $(count(==(:sector),geomtag)) sector), sd=$(round(ml.sd_t,digits=3)) — a stress test, of which only $(n_span_phys)/$(length(allrois)) ROIs are physiologically plausible at all. Both are scored in §8 through the same delivered estimator: per-voxel decode + σ\\_f Huber-TV at the global λ=$(TV_LAMBDA), simplex=`:$(TV_SIMPLEX)`. The λ(f̂) surface (log₁₀λ = $(round(LM_C[1],digits=2)) + $(round(LM_C[2],digits=2))·f\\_l + $(round(LM_C[3],digits=2))·f\\_p) is fitted and reported in §6.5, not used here.
 """)
 end
 
@@ -927,22 +991,30 @@ begin
     # (6) HELD-OUT REPORTING ONLY — λ is already fixed. These re-score §8's own ROIs through the same
     # score_rois, sweeping λ, to SHOW the ROI-level consequence. Reading a λ off this table would be
     # exactly the leak this restructure removes, so the fitted λ is marked, not chosen, here.
-    roi_stats(lam; simplex=TV_SIMPLEX) = (d=score_rois(lambda=lam, simplex=simplex);
+    roi_stats(lam; prep=TESTPREP, simplex=TV_SIMPLEX) = (d=score_rois(prep; lambda=lam, simplex=simplex);
         (m=[metrics([r.t[c] for r in d],[r.p[c] for r in d]) for c in 1:3], n=length(d)))
     LAMS2=sort(unique(vcat([0.0,3.0,10.0,30.0,100.0],TV_LAMBDA)))
     rs=[roi_stats(l) for l in LAMS2]
     rs_model=roi_stats(:model)                                       # the λ(f̂) rule, held-out (reported)
     i2_ship=findfirst(==(TV_LAMBDA),LAMS2)
-    _rows2=join(["| $(l==0 ? "0 (raw)" : string(l)) | $(round(rs[i].m[1].ccc,digits=4)) | $(round(rs[i].m[2].ccc,digits=4)) | $(round(rs[i].m[3].ccc,digits=4)) | $(round(rs[i].m[2].slope,digits=3)) | $(round(rs[i].m[2].rmse,digits=4)) |$(l==TV_LAMBDA ? " ← **ships**" : "")"
+    # The λ SWEEP stays on the spanning set (its wider range is where the λ dependence is legible),
+    # but the deployment-relevant consequence is the physiological one — so raw-vs-shipped is
+    # evaluated there too. Two extra score_rois calls, not a second full sweep.
+    rs_p_raw  = roi_stats(0.0;       prep=PHYSPREP)
+    rs_p_ship = roi_stats(TV_LAMBDA; prep=PHYSPREP)
+    _rows2=join(["| $(l==0 ? "0 (raw)" : string(l)) | $(round(rs[i].m[2].rmse,digits=4)) | $(round(rs[i].m[1].ccc,digits=4)) | $(round(rs[i].m[2].ccc,digits=4)) | $(round(rs[i].m[3].ccc,digits=4)) | $(round(rs[i].m[2].slope,digits=3)) |$(l==TV_LAMBDA ? " ← **ships**" : "")"
                 for (i,l) in enumerate(LAMS2)],"\n")
-    _rows2 *= "\n| **λ(f̂) model** | $(round(rs_model.m[1].ccc,digits=4)) | $(round(rs_model.m[2].ccc,digits=4)) | $(round(rs_model.m[3].ccc,digits=4)) | $(round(rs_model.m[2].slope,digits=3)) | $(round(rs_model.m[2].rmse,digits=4)) | ← fitted, not default"
-    # CCC is nearly insensitive here — it is dominated by the huge between-ROI spread, so a real
-    # degradation hides in its 3rd decimal. Judge the ROI cost on RMSE, and quote both.
-    _dccc=rs_model.m[2].ccc-rs[1].m[2].ccc
-    _rratio=rs_model.m[2].rmse/rs[1].m[2].rmse
+    _rows2 *= "\n| **λ(f̂) model** | $(round(rs_model.m[2].rmse,digits=4)) | $(round(rs_model.m[1].ccc,digits=4)) | $(round(rs_model.m[2].ccc,digits=4)) | $(round(rs_model.m[3].ccc,digits=4)) | $(round(rs_model.m[2].slope,digits=3)) | ← fitted, not default"
+    # The truth set is FIXED down this table, so its spread is fixed too and CCC cannot move much:
+    # a real degradation hides in CCC's 3rd decimal. RMSE leads; CCC is quoted with its sd once.
+    # `_rratio` is the SHIPPED λ vs raw — the quantity §8 and the verdict below actually claim.
+    # (It previously read rs_model/rs[1], i.e. the λ(f̂) surface, and was labelled as the shipped λ.)
+    _dccc=rs[i2_ship].m[2].ccc-rs[1].m[2].ccc
+    _rratio=rs[i2_ship].m[2].rmse/rs[1].m[2].rmse
+    _rratio_model=rs_model.m[2].rmse/rs[1].m[2].rmse
     _roi_verdict = _rratio<1.05 ?
-        "**ROI-level accuracy is unchanged** (f\\_l RMSE ×$(round(_rratio,digits=2)))." :
-        "that is a **real ROI-level cost: f\\_l RMSE ×$(round(_rratio,digits=2))** ($(round(rs_model.m[2].rmse,digits=4)) vs $(round(rs[1].m[2].rmse,digits=4))), and it is stated rather than hidden behind CCC — CCC is dominated by the between-ROI spread and barely moves ($(round(_dccc,digits=4))) while RMSE rises $(round(Int,100*(_rratio-1)))%."
+        "**ROI-level accuracy is unchanged** (f\\_l RMSE ×$(round(_rratio,digits=2)); the λ(f̂) surface would be ×$(round(_rratio_model,digits=2)))." :
+        "that is a **real ROI-level cost: f\\_l RMSE ×$(round(_rratio,digits=2))** ($(round(rs[i2_ship].m[2].rmse,digits=4)) vs $(round(rs[1].m[2].rmse,digits=4))), stated rather than hidden behind CCC — the truth spread is fixed down this table (f\\_l sd $(round(ml.sd_t,digits=3))), so CCC barely moves ($(round(_dccc,digits=4))) while RMSE rises $(round(Int,100*(_rratio-1)))%. The λ(f̂) surface costs ×$(round(_rratio_model,digits=2))."
 
     Markdown.parse("""
 **Noise measured** (calibration rods) — σ($(Int(EHI)) keV)=$(round(nz_hi.sd,digits=1)) HU, skew $(round(nz_hi.skew,digits=2)), excess kurtosis $(round(nz_hi.exkurt,digits=2)) ⇒ **Gaussian marginal**. Poisson is upstream, in the projections; each FBP voxel sums ~10³ rays, so the CLT leaves the Poisson origin visible only as the σ(HU) ladder, not as the shape. Lag-1 ACF = **$(round(acf_x[2],digits=2))** (x) / $(round(acf_y[2],digits=2)) (y) ⇒ **spatially correlated**, ≈$(round(acf_len,digits=1)) voxels per independent sample. Not modelled explicitly: that is a near-constant factor on w (a scan-geometry property, not a per-voxel one), so it rescales w uniformly and the fitted λ absorbs it whole.
@@ -984,9 +1056,13 @@ Neither fit ever sees the held-out scans; λ carries no literal.
 
 ## Held-out consequence (reported, not selected)
 
-λ was fixed above. This table only shows what the fitted λ does to the region-mean statistics §8 reports — λ=0 is the raw decode fig5 used to report in its place:
+λ was fixed above. This section shows what the fitted λ does to the region-mean statistics §8 reports — λ=0 is the raw decode fig5 used to report in its place.
 
-| λ | f\\_w CCC | f\\_l CCC | f\\_p CCC | f\\_l slope | f\\_l RMSE |
+**On the physiological set** (n=$(length(pdrois)), true f\\_l sd $(round(pml.sd_t,digits=3)) — the deployment-relevant one): raw decode f\\_l RMSE $(round(rs_p_raw.m[2].rmse,digits=4)) → shipped λ=$(TV_LAMBDA) $(round(rs_p_ship.m[2].rmse,digits=4)) (×$(round(rs_p_ship.m[2].rmse/rs_p_raw.m[2].rmse,digits=2))); CCC $(round(rs_p_raw.m[2].ccc,digits=4)) → $(round(rs_p_ship.m[2].ccc,digits=4)).
+
+The λ sweep below runs on the **spanning** set, whose wider composition range makes the λ dependence easiest to read; the two sets share geometry and estimator, so the sweep's shape carries over and only the level differs. RMSE leads because it is range-independent; the truth spread is constant down the table (f\\_w $(round(mw.sd_t,digits=3)) / f\\_l $(round(ml.sd_t,digits=3)) / f\\_p $(round(mp.sd_t,digits=3))), which is exactly why the CCC columns barely move.
+
+| λ | f\\_l RMSE | f\\_w CCC | f\\_l CCC | f\\_p CCC | f\\_l slope |
 |---|---|---|---|---|---|
 $(_rows2)
 
@@ -1281,10 +1357,21 @@ begin
                 "lambda_transfers"=>"The lambda_model FORM transfers (lambda is evaluated at the observable decode, no GT at deployment), but its coefficients — like the scalar lambda — are supervised by THIS chain's phantom GT: refit both on a phantom for a new scanner/dose (insert_fl/fp/log10_lambda_star show the recipe). GT-free MC-SURE (correlated probe — the noise is not white, lag-1 ACF $(round(acf_x[2],digits=2))) was MEASURED as a reference: it picks lambda=$(LAM_SURE) vs $(LAM_GT) and costs x$(round(_sure_cost,digits=3)) per-voxel RMSE, so it is reported, not shipped."),
             "provenance" => Dict("source"=>"wlp_decomposition.jl",
                 "chain"=>"80/140kVp EICT (:dd_fast) -> Cong water/iodine -> FBP $(RECON_N)px/$(Int(RECON_FOV_MM))mm -> VMI $(PTAG) keV; stadium QRM-thorax",
-                "cal_n"=>length(calrois), "r2_fw_fit"=>r2fit(cw,fwc), "test_n"=>length(drois),
-                # scored through the delivered estimator (TV included) — same numbers as §8 and fig5
+                "cal_n"=>length(calrois), "r2_fw_fit"=>r2fit(cw,fwc),
+                # Both held-out sets, scored through the delivered estimator (TV included) — the same
+                # numbers as §8 and fig5. `phys_*` is the DEPLOYMENT-relevant set (draw_wlp, Woodard
+                # adipose KDE); `test_*` keeps its existing meaning, the spanning stress set
+                # (diverse_comps, uniform over the triangle). CCC is a function of the truth spread,
+                # so each set carries its own sd_true — a consumer must compare RMSE, not CCC.
+                "phys_set"=>"draw_wlp (Woodard-1986 adipose KDE) — physiological range, HEADLINE",
+                "phys_n"=>length(pdrois),
+                "phys_ccc"=>[pmw.ccc, pml.ccc, pmp.ccc], "phys_rmse"=>[pmw.rmse, pml.rmse, pmp.rmse],
+                "phys_slope"=>[pmw.slope, pml.slope, pmp.slope], "phys_sd_true"=>[pmw.sd_t, pml.sd_t, pmp.sd_t],
+                "test_set"=>"diverse_comps (uniform over the W/L/P triangle) — spanning STRESS TEST; its CCC is spread-inflated",
+                "test_n"=>length(drois),
                 "test_ccc"=>[mw.ccc, ml.ccc, mp.ccc], "test_rmse"=>[mw.rmse, ml.rmse, mp.rmse],
-                "test_slope"=>[mw.slope, ml.slope, mp.slope]),
+                "test_slope"=>[mw.slope, ml.slope, mp.slope], "test_sd_true"=>[mw.sd_t, ml.sd_t, mp.sd_t],
+                "test_n_physiologically_plausible"=>n_span_phys),
             "calibration_table" => Dict("fw"=>fwc, "fl"=>flc, "fp"=>fpc,
                 "hu_low_mean"=>m_lo_cal, "hu_high_mean"=>m_hi_cal,
                 "hu_low_std"=>[r.s_lo for r in calrois], "hu_high_std"=>[r.s_hi for r in calrois],
@@ -1357,12 +1444,15 @@ ImageJ → File → Import → Raw…
   Width = nx, Height = ny, Number of images = nz (= $(NZ))   ·   ☑ Little-endian byte order
 Column-major, NOT dim2-reversed (notebook figures use yreversed=true ⇒ ImageJ row 0 = top).
 calibration/: noise_sim1..$(length(calsims)) + deliveredmap ; labels = shared insert stack (8..20).
-test/:  circular_sim1..$(length(testsims)) · sector_sim1..$(length(sectsims)) + sector_deliveredmap
+test/:  the SPANNING composition set (diverse_comps) only —
+        circular_sim1..$(length(testsims)) · sector_sim1..$(length(sectsims)) + sector_deliveredmap
         labels_circular (8..20) · labels_sector (8..23).
+        The PHYSIOLOGICAL set (draw_wlp) shares this geometry and these label stacks; it lives only in
+        data/wlp_phys_cache_$(PTAG).jls and is not exported as raw, to keep this folder small.
 VMI keV pair: $(Int(ELO)) / $(Int(EHI)).  label_comps.csv (per folder) → each scan's per-label
 (f_water, f_lipid, f_protein) ground truth.
 """)
-    Markdown.parse("**Raws exported** → `data/recon/` — calibration: $(2*(length(calsims)+1)) scans, test: $(2*(length(testsims)+length(sectsims)+1)) scans (ImageJ 32-bit, little-endian, $(NZ)-slice stacks). Layout in `README_imagej.txt`.")
+    Markdown.parse("**Raws exported** → `data/recon/` — calibration: $(2*(length(calsims)+1)) scans, test (spanning set only): $(2*(length(testsims)+length(sectsims)+1)) scans (ImageJ 32-bit, little-endian, $(NZ)-slice stacks). The physiological set stays in its `.jls` cache. Layout in `README_imagej.txt`.")
 end
 
 # ╔═╡ aaaa0015-0000-4000-8000-000000000015
@@ -1426,7 +1516,7 @@ let
     CM.scatter!(axB,rmx[rout],rmy[rout];color=COUT,markersize=10,strokecolor=:white,strokewidth=0.9)
     CM.scatter!(axB,[rmx[i] for i in 1:length(rmx) if !(i in rout)],[rmy[i] for i in 1:length(rmy) if !(i in rout)];color=(CIN,0.6),markersize=7)
     for (p,c,t) in ((PW,CWv,"water"),(PL,CLv,"lipid")); CM.scatter!(axB,[p[1]],[p[2]];color=c,markersize=13,strokecolor=:white,strokewidth=1.2); CM.text!(axB,p[1],p[2];text=t,fontsize=11,color=c,font=:bold,align=(:left,:bottom)); end
-    CM.Label(f[0,:],"Decomposition triangle + noise model: $(round(pv_out,digits=1))% of voxels decode outside the simplex under noise (96% within 2σ); only $(length(rout))/$(length(allrois)) ROI means need the pooled MLE projection";fontsize=12,font=:bold)
+    CM.Label(f[0,:],"Decomposition triangle + noise model (SPANNING set — the widest composition range simulated): $(round(pv_out,digits=1))% of voxels decode outside the simplex under noise (96% within 2σ); only $(length(rout))/$(length(allrois)) ROI means need the pooled MLE projection";fontsize=12,font=:bold)
     safe_save(joinpath(ASSET,"fig_decode_triangle_noise.png"),f); f
 end
 
@@ -1517,16 +1607,27 @@ let f=CM.Figure(size=(1320,1050)), Dl=sect
 end
 
 # ╔═╡ aaaa0020-0000-4000-8000-000000000020
-let f=CM.Figure(size=(1300,460))
-    for (col,(t,p,mt,sem,nm)) in enumerate(((tfw,pfw,mw,semfw,"f_w"),(tfl,pfl,ml,semfl,"f_l"),(tfp,pfp,mp,semfp,"f_p")))
-        lo=min(minimum(t),minimum(p));hi=max(maximum(t),maximum(p))
-        ax=CM.Axis(f[1,col];xlabel="true $nm",ylabel="recovered",title=nm,aspect=CM.DataAspect(),limits=(lo,hi,lo,hi))
-        CM.lines!(ax,[lo,hi],[lo,hi];color=:gray,linestyle=:dash)
-        CM.errorbars!(ax,t,p,sem;color=(:black,0.55),whiskerwidth=8,linewidth=1.2)   # capped error bars, all 3 materials
-        CM.scatter!(ax,t,p;color=[g==:circular ? :steelblue : :orange for g in geomtag],markersize=8)
-        CM.text!(ax,lo+0.03*(hi-lo),hi-0.05*(hi-lo);text=@sprintf("CCC %.3f\nslope %.2f\nRMSE %.3f\nR² %.3f",mt.ccc,mt.slope,mt.rmse,mt.r2),align=(:left,:top),fontsize=11)
+# Both held-out composition sets on identical geometry, through the identical estimator. Row 1 =
+# physiological (draw_wlp), the deployment headline; row 2 = spanning (diverse_comps), the stress
+# test. RMSE is comparable across rows; CCC is NOT — it is a function of the true-value spread, so
+# that spread is printed beside every CCC. RMSE leads each annotation for the same reason.
+let f=CM.Figure(size=(1300,900))
+    SETS=((nm="physiological\n(draw_wlp) — headline", g=pgeomtag,
+           c=((ptfw,ppfw,pmw,psemfw,"f_w"),(ptfl,ppfl,pml,psemfl,"f_l"),(ptfp,ppfp,pmp,psemfp,"f_p"))),
+          (nm="spanning\n(diverse_comps) — stress test", g=geomtag,
+           c=((tfw,pfw,mw,semfw,"f_w"),(tfl,pfl,ml,semfl,"f_l"),(tfp,pfp,mp,semfp,"f_p"))))
+    for (row,S) in enumerate(SETS)
+        CM.Label(f[row,0], S.nm; rotation=pi/2, font=:bold, fontsize=12)
+        for (col,(t,p,mt,sem,nm)) in enumerate(S.c)
+            lo=min(minimum(t),minimum(p));hi=max(maximum(t),maximum(p))
+            ax=CM.Axis(f[row,col];xlabel="true $nm",ylabel=(col==1 ? "recovered" : ""),title=nm,aspect=CM.DataAspect(),limits=(lo,hi,lo,hi))
+            CM.lines!(ax,[lo,hi],[lo,hi];color=:gray,linestyle=:dash)
+            CM.errorbars!(ax,t,p,sem;color=(:black,0.55),whiskerwidth=8,linewidth=1.2)   # capped error bars, all 3 materials
+            CM.scatter!(ax,t,p;color=[g==:circular ? :steelblue : :orange for g in S.g],markersize=8)
+            CM.text!(ax,lo+0.03*(hi-lo),hi-0.05*(hi-lo);text=@sprintf("RMSE %.3f\nCCC %.3f  (sd true %.3f)\nslope %.2f\nR² %.3f",mt.rmse,mt.ccc,mt.sd_t,mt.slope,mt.r2),align=(:left,:top),fontsize=11)
+        end
     end
-    CM.Label(f[0,:],"Recovered vs true (n=$(length(drois)): $(count(==(:circular),geomtag)) circular + $(count(==(:sector),geomtag)) sector · DELIVERED estimator: per-voxel decode + σ_f Huber-TV λ=$(TV_LAMBDA), simplex=:$(TV_SIMPLEX) · eroded-core pool) — blue=circular, orange=sector\nerror bars = SE of the ROI mean, from the RAW decode and with n_eff = N/$(round(acf_len,digits=1)) (correlated noise) — NOT std of the TV'd map, which TV shrinks without making the mean any more certain";fontsize=12,font=:bold)
+    CM.Label(f[0,:],"Recovered vs true — n=$(length(pdrois)) ROIs per set ($(count(==(:circular),pgeomtag)) circular + $(count(==(:sector),pgeomtag)) sector), identical geometry, identical DELIVERED estimator (per-voxel decode + σ_f Huber-TV λ=$(TV_LAMBDA), simplex=:$(TV_SIMPLEX), eroded-core pool); only the composition distribution differs · blue=circular, orange=sector\nCompare RMSE between rows, never CCC: CCC ≈ 2·sd_true²/(2·sd_true² + RMSE²) rises with the spread of the truth set, which is printed beside it · error bars = SE of the ROI mean from the RAW decode, n_eff = N/$(round(acf_len,digits=1)) (correlated noise) — NOT std of the TV'd map";fontsize=12,font=:bold)
     safe_save(joinpath(ASSET,"fig5_scatter.png"),f); f
 end
 
@@ -1547,26 +1648,53 @@ end
 Markdown.parse("""
 ## 8 · Conclusion
 
-| fraction | CCC | slope | RMSE |
-|---|---|---|---|
-| **f_water** | **$(round(mw.ccc,digits=3))** | $(round(mw.slope,digits=2)) | $(round(mw.rmse,digits=3)) |
-| f_lipid | $(round(ml.ccc,digits=3)) | $(round(ml.slope,digits=2)) | $(round(ml.rmse,digits=3)) |
-| f_protein | $(round(mp.ccc,digits=3)) | $(round(mp.slope,digits=2)) | $(round(mp.rmse,digits=3)) |
+**Physiological range — the deployment-relevant result.** Compositions drawn from the Woodard-1986 adipose
+data (`draw_wlp`), n=$(length(pdrois)) held-out ROIs ($(count(==(:circular),pgeomtag)) circular +
+$(count(==(:sector),pgeomtag)) sector):
 
-Held-out **circular + sector** (n=$(length(drois))), scored through the **delivered** estimator — per-voxel
-decode + σ\\_f-weighted Huber-TV (**λ(f̂) model**, simplex=`:$(TV_SIMPLEX)`), the same chain `wlp_apply` ships, so this table and the
-delivered map (fig 3/7) cannot disagree. Detectability: **$(round(Int,100mean(dHU_hi.<5)))% of ROIs < 5 HU at $(Int(EHI)) keV** (mean $(round(mean(dHU_hi),digits=1)) HU).
+| fraction | RMSE | CCC | sd(true) | slope |
+|---|---|---|---|---|
+| **f_water** | **$(round(pmw.rmse,digits=3))** | $(round(pmw.ccc,digits=3)) | $(round(pmw.sd_t,digits=3)) | $(round(pmw.slope,digits=2)) |
+| f_lipid | **$(round(pml.rmse,digits=3))** | $(round(pml.ccc,digits=3)) | $(round(pml.sd_t,digits=3)) | $(round(pml.slope,digits=2)) |
+| f_protein | **$(round(pmp.rmse,digits=3))** | $(round(pmp.ccc,digits=3)) | $(round(pmp.sd_t,digits=3)) | $(round(pmp.slope,digits=2)) |
+
+**Spanning range — a stress test, not the headline.** Same geometry, same insert count, same estimator; only
+the composition distribution differs (`diverse_comps`, uniform over the whole W/L/P triangle). Only
+$(n_span_phys)/$(length(allrois)) of its ROIs are physiologically plausible at all, which is why the
+physiological set is simulated rather than subset out of this one:
+
+| fraction | RMSE | CCC | sd(true) | slope |
+|---|---|---|---|---|
+| f_water | $(round(mw.rmse,digits=3)) | $(round(mw.ccc,digits=3)) | $(round(mw.sd_t,digits=3)) | $(round(mw.slope,digits=2)) |
+| f_lipid | $(round(ml.rmse,digits=3)) | $(round(ml.ccc,digits=3)) | $(round(ml.sd_t,digits=3)) | $(round(ml.slope,digits=2)) |
+| f_protein | $(round(mp.rmse,digits=3)) | $(round(mp.ccc,digits=3)) | $(round(mp.sd_t,digits=3)) | $(round(mp.slope,digits=2)) |
+
+**Compare RMSE across the two tables; do not compare CCC.** For an unbiased, unit-slope estimator
+`CCC = 2·sd_true² / (2·sd_true² + RMSE²)` — a function of the truth set's spread as much as of the error. The
+spanning set's true f\\_l spread is $(round(ml.sd_t/pml.sd_t,digits=1))× the physiological one
+($(round(ml.sd_t,digits=3)) vs $(round(pml.sd_t,digits=3))). Evaluating that identity at the *physiological*
+spread with the *spanning* set's own RMSE gives CCC = $(round(ccc_at(pml.sd_t,ml.rmse),digits=3)), which is
+where the measured physiological CCC of $(round(pml.ccc,digits=3)) sits — so the gap to
+$(round(ml.ccc,digits=3)) is spread, not accuracy. RMSE is range-independent and is what moves when the
+estimator moves.
+
+Both sets are scored through the **delivered** estimator — per-voxel decode + σ\\_f-weighted Huber-TV at the
+global λ=$(TV_LAMBDA), simplex=`:$(TV_SIMPLEX)`, the same chain `wlp_apply` ships, so these tables and the
+delivered map (fig 3/7) cannot disagree. Detectability on the physiological set:
+**$(round(Int,100mean(pdHU_hi.<5)))% of ROIs < 5 HU at $(Int(EHI)) keV** (mean $(round(mean(pdHU_hi),digits=1)) HU).
 
 **keV pair — $(Int(ELO))/$(Int(EHI)).** This pair is intentionally ill-conditioned (150 keV is a clinically
 standard VMI, but the two energies sit above the photoelectric-rich low-keV regime): the W/L/P triangle is a
 near-collinear sliver, **cond(G) = $(round(cond([PL[1]-PW[1] PP[1]-PW[1]; PL[2]-PW[2] PP[2]-PW[2]]),digits=1))**
-(≈3.5× a low-keV pair). Yet the held-out **ROI CCC is unaffected** — the √N eroded-core pooling absorbs the
-per-voxel conditioning penalty, and the inter-energy noise correlation ρ=$(round(ρ,digits=2)) is low enough to
+(≈3.5× a low-keV pair). Yet the held-out **ROI-level error stays small on both sets** (f\\_l RMSE
+$(round(pml.rmse,digits=3)) physiological / $(round(ml.rmse,digits=3)) spanning) — the √N eroded-core pooling
+absorbs the per-voxel conditioning penalty, and the inter-energy noise correlation ρ=$(round(ρ,digits=2)) is low enough to
 help the separation. The penalty surfaces only in the per-voxel maps and the integrated-HU total; conditioning
 number alone overpredicts it. The pair is a single `WLP_PAIR` knob.
 
-**Point accuracy** is excellent on the eroded interior cores (all CCC ≥ $(round(minimum((mw.ccc,ml.ccc,mp.ccc)),digits=3))) and, as expected on a uniform
-phantom, per-voxel vs pool-then-decode barely differ there (f\\_l CCC $(round(ml.ccc,digits=3)) vs $(round(ml_pool.ccc,digits=3))). The honesty cost of the ground-truth
+**Point accuracy** is read off RMSE on the eroded interior cores: worst-fraction RMSE
+$(round(maximum((pmw.rmse,pml.rmse,pmp.rmse)),digits=3)) physiological, $(round(maximum((mw.rmse,ml.rmse,mp.rmse)),digits=3)) spanning. As expected on a uniform
+phantom, per-voxel vs pool-then-decode barely differ there (spanning f\\_l RMSE $(round(ml.rmse,digits=3)) vs $(round(ml_pool.rmse,digits=3))). The honesty cost of the ground-truth
 boundary shows up in the **delivered map** (fig 3–4): the boundary-agnostic per-voxel+TV map keeps real texture
 and PVE edges, whereas the GT-pooled map is flat because it uses a boundary real fat doesn't provide.
 
@@ -1616,8 +1744,9 @@ notebook did not close: λ\\* is measured from *global*-λ sweeps but deployed *
 separability that a spatially varying λ does not have.
 
 **What it costs, plainly.** The objective is the *map*, and the map is not free at the region level: vs the raw
-decode, the fitted λ leaves f\\_l CCC at $(round(ml.ccc,digits=4)) but multiplies ROI f\\_l RMSE by
-**$(round(_rratio,digits=2))×**. That is the honest price of a per-voxel objective, and it is quoted rather than
+decode, the shipped λ multiplies the spanning-set ROI f\\_l RMSE by **$(round(_rratio,digits=2))×**, and the
+physiological-set ROI f\\_l RMSE by **$(round(rs_p_ship.m[2].rmse/rs_p_raw.m[2].rmse,digits=2))×**, while CCC
+moves only $(round(_dccc,digits=4)). That is the honest price of a per-voxel objective, and it is quoted rather than
 buried in CCC's third decimal — CCC is dominated by the between-ROI spread and is nearly blind to this. Anyone
 who needs region means more than maps should state an ROI-aware objective **and fit it on calibration**; what is
 not allowed is tuning λ against the held-out table.
