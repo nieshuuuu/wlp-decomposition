@@ -1254,7 +1254,7 @@ The five cached simulation outputs are the source of truth for this document:
 data/wlp_sim_cache_70_150.jls    # 4 calibration sims  -> .calrois (52 cores)
 data/wlp_test_cache_70_150.jls   # 5 circular test sims -> .testrois (65)
 data/wlp_sect_cache_70_150.jls   # 4 sector test sims  -> .sectrois (64)
-data/wlp_phys_cache_70_150.jls   # 5 circular + 4 sector physiological sims -> .physrois (129)
+data/wlp_phys_cache_70_150.jls   # 5 circ + 4 sect physiological -> .physrois (129)
 data/wlp_int_cache_70_150.jls    # size series          -> .isims (r = 4,6,9,12 mm)
 ```
 

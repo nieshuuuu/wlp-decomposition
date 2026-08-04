@@ -1,0 +1,38 @@
+% Preamble for building wlp_decomposition_math.md into a PDF with pandoc + xelatex.
+% Every non-ASCII glyph the document actually uses is mapped explicitly, so a missing
+% font glyph fails loudly at build time instead of silently dropping from the page.
+% \ensuremath is used throughout so each mapping is valid in text AND math mode.
+\usepackage{newunicodechar}
+\usepackage{booktabs}
+\usepackage{longtable}
+
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{≥}{\ensuremath{\geq}}
+\newunicodechar{≤}{\ensuremath{\leq}}
+\newunicodechar{σ}{\ensuremath{\sigma}}
+\newunicodechar{ρ}{\ensuremath{\rho}}
+\newunicodechar{λ}{\ensuremath{\lambda}}
+\newunicodechar{Σ}{\ensuremath{\Sigma}}
+\newunicodechar{₀}{\ensuremath{_{0}}}
+\newunicodechar{₁}{\ensuremath{_{1}}}
+\newunicodechar{₅}{\ensuremath{_{5}}}
+\newunicodechar{₇}{\ensuremath{_{7}}}
+\newunicodechar{¹}{\ensuremath{^{1}}}
+\newunicodechar{²}{\ensuremath{^{2}}}
+\newunicodechar{⁻}{\ensuremath{^{-}}}
+\newunicodechar{·}{\ensuremath{\cdot}}
+\newunicodechar{…}{\ensuremath{\dots}}
+\newunicodechar{ø}{\o{}}
+
+% Figures: keep them inside the text block and stop them drifting pages away from their prose.
+\setkeys{Gin}{width=\linewidth,keepaspectratio}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.9}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}
+
+% Wide calibration/metric tables: shrink rather than overflow the margin.
+\AtBeginEnvironment{longtable}{\small}
