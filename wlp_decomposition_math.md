@@ -1219,12 +1219,15 @@ scans, then decode + TV — but **none of the numbers do**. They must be re-meas
 the sibling `calibration_comparison.md`.
 
 `docs/wlp_transfer_checklist.md` is the actionable form of that statement: every coefficient in the
-model TOML classified by the slot it enters (bias-carrying endpoints vs variance-only Σ terms vs the
-rod-fitted surface), and the two walls that make the 3-material case unlike the 2-material one —
-there is no protein anchor in a patient (theoretical muscle decodes to $f_l = -0.145$, outside the
-simplex), and the analytic $G^{-1}$ cannot replace the fitted surface, because it is exact on the
-pure anchors and $R^2 = -528$ on adipose. Short version: on a two-VMI real scanner run the
-2-material model; 3-material costs one phantom scan on the patient protocol.
+model TOML classified by the slot it enters, and — measured on the cached ROIs — how much of the
+apparatus actually has to be refitted. The short version is narrower than "none of the numbers
+transfer": **all three endpoints can stay theoretical**, because a protein-endpoint scale error
+leaves $f_l$ exactly unchanged and moves $f_p$ only by $\epsilon f_p$. What does not transfer is the
+*data-side* gain and offset ($g_{70} = 0.975$, $b_{70} = -2.68$ HU here), which no choice of
+endpoints can absorb and which one uncorrected HU converts into 0.008–0.011 of $f_p$. Fitting those
+four numbers against three known-composition references — one of which must carry protein — reaches
+$f_p$ RMSE 0.0085 against this surface's 0.0052, and unbiased. The 18 coefficients buy scatter, not
+correctness.
 
 **Scope of ground truth.** All accuracy claims are *simulation-vs-simulation*: the truth is the
 composition painted into the phantom, recovered through a forward+inverse both written here. This
