@@ -1218,16 +1218,26 @@ transfers — endpoints from co-located rods, three surfaces from known mixtures
 scans, then decode + TV — but **none of the numbers do**. They must be re-measured per system, as in
 the sibling `calibration_comparison.md`.
 
-`docs/wlp_transfer_checklist.md` is the actionable form of that statement: every coefficient in the
-model TOML classified by the slot it enters, and — measured on the cached ROIs — how much of the
-apparatus actually has to be refitted. The short version is narrower than "none of the numbers
-transfer": **all three endpoints can stay theoretical**, because a protein-endpoint scale error
-leaves $f_l$ exactly unchanged and moves $f_p$ only by $\epsilon f_p$. What does not transfer is the
-*data-side* gain and offset ($g_{70} = 0.975$, $b_{70} = -2.68$ HU here), which no choice of
-endpoints can absorb and which one uncorrected HU converts into 0.008–0.011 of $f_p$. Fitting those
-four numbers against three known-composition references — one of which must carry protein — reaches
-$f_p$ RMSE 0.0085 against this surface's 0.0052, and unbiased. The 18 coefficients buy scatter, not
-correctness.
+**Deploying on another scanner.** Two slots are re-measured, and they multiply through (16),
+$\sigma_f^2 = \nabla f^{\mathsf T}\Sigma\,\nabla f$:
+
+1. **$\Sigma$** — $\sigma_{70}$, $\sigma_{150}$, $\rho$ from *uniform* regions of the patient's own
+   images. No known composition, hence no phantom — but not optional: it sets the reported
+   $\sigma_f$, the TV weight $w = 1/\sigma_f^2$, and the §5.3 metric. It is also the most
+   protocol-sensitive part of the model ($\rho = 0.787$ here, 0.43 measured on a real NAEOTOM).
+2. **$Q = [\,q_l \mid q_p\,]$** — the endpoints, from rods of *known composition* on the patient
+   protocol: solve $m = f_l q_l + f_p q_p$ per channel, four numbers, no intercept; water is
+   $(0,0)$ by the vendor calibration. An endpoint is the spectrum average of (1), so a new $h(E)$
+   can only be measured, never computed.
+
+Then decode $\theta = Q^{-1}m$ and propagate (16). **`poly2` is not a third thing to refit.** Its
+linear part reproduces the *measured* $Q^{-1}$ to three decimals but the NIST $G^{-1}$ only to 15 %,
+and $Q^{-1}$ alone scores $f_l$/$f_p$ RMSE 0.0238 / 0.0055 against the surface's 0.0213 / 0.0052 —
+the 18 coefficients re-derive the 4 endpoints for ~10 % of scatter, consistent with §5.1's
+$O(10^{-5})$ curvature. Effective endpoints here are $q_l = (-111.76, -76.76)$ and
+$q_p = (257.74, 280.07)$ against NIST $(-111.69, -81.21)$ and $(270.58, 290.10)$; the shift is
+**anisotropic**, so no scalar gain or per-channel offset absorbs it. Full inventory in
+`docs/wlp_transfer_checklist.md`.
 
 **Scope of ground truth.** All accuracy claims are *simulation-vs-simulation*: the truth is the
 composition painted into the phantom, recovered through a forward+inverse both written here. This
