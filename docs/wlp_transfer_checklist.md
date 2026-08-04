@@ -5,14 +5,30 @@ but not actionable. This page is the actionable version: every number in `wlp_mo
 classified by **which slot it enters**, because that — not how hard it is to measure — decides
 whether getting it wrong costs you bias or only variance.
 
-> Endpoints enter the **data** side ⇒ an endpoint error is a first-order **bias**; it does not
-> average away.
-> Noise lines and ρ enter only through **Σ** (the weight side) ⇒ they cannot bias $\hat f$, only set
-> $\sigma_f$ and the TV weight. Skippable at Σ = I, at the cost of variance and an honest error bar.
+**Two things must be re-measured, and they multiply.** They are not alternatives:
+
+$$
+\sigma_f^2 \;=\; \nabla f^{\mathsf T}\,\Sigma\,\nabla f ,
+\qquad
+\nabla f = \text{rows of } Q^{-1} \ \ (\text{endpoints}),
+\qquad
+\Sigma = \begin{pmatrix}\sigma_{70}^2 & \rho\sigma_{70}\sigma_{150}\\ \rho\sigma_{70}\sigma_{150} & \sigma_{150}^2\end{pmatrix} .
+$$
+
+- **The endpoints** $Q$ set *where the answer lands* — and, through $\nabla f = Q^{-1}$, how steeply
+  HU error converts into fraction error. Getting them wrong is a first-order **bias** that does not
+  average away.
+- **The noise model** $\Sigma$ sets *how big that HU error is*. It is what makes this a
+  **noise-aware** decomposition: $\sigma_f$ is the reported error bar, $w = 1/\sigma_f^2$ is the TV
+  data weight, and $\Sigma$ is the Mahalanobis metric for the out-of-triangle MLE of §5.3.
+
+Neither is optional. What differs is **what you need in order to measure them**: the endpoints
+require regions of *known composition*; $\Sigma$ requires only *uniform* regions, so it comes free
+off the patient's own images. Cheap to obtain is not the same as unimportant — an earlier revision
+of this page called $\Sigma$ "free" in a way that read as "skippable". It is not.
 
 Everything below assumes the sibling 2-material page, `wl-noise-aware-mmd/docs/calibration_comparison.md`,
-for the slots the two methods share. **The 3-material case is not the 2-material case with one more
-anchor**, and §3 is why.
+for the slots the two methods share.
 
 ---
 
@@ -63,7 +79,7 @@ The trap: vendor VMI synthesis is not the ideal monoenergetic map. In the siblin
 iodine 150 keV endpoint had to move 1658 → 1945 HU (+17 %) to match a real NAEOTOM. Treat the NIST
 values as a prior, not a measurement.
 
-### Class B — free. Measured from the patient's own image, no phantom, no extra scan
+### Class B — **required**, and obtainable without any known composition
 
 | what | key | how |
 |---|---|---|
@@ -72,33 +88,49 @@ values as a prior, not a measurement.
 | inter-energy correlation ρ | `noise.rho` | correlation of the paired within-ROI residuals |
 | noise correlation length ($n_{\text{eff}} = N/2.1$) | — | lag-1 autocorrelation of a uniform region |
 
-**ρ must be re-measured, never inherited.** This sim gives ρ = 0.787; a real NAEOTOM 70/150 pair
-measured **0.43**. ρ fingerprints the acquisition architecture — whether the two channels came from
-one basis decomposition or two independent scans.
+These are the most protocol-sensitive numbers in the model and they change a lot:
+$\sigma_{70}$ is 9.7 HU here against ~13 HU on a real NAEOTOM ME70 at 0.8 mm, and **ρ is 0.787 here
+against a measured 0.43** on a real 70/150 pair. ρ fingerprints the acquisition architecture —
+whether the two channels came from one basis decomposition or two independent scans — so it never
+transfers.
 
-### Class C — the endpoints. All three can stay theoretical
+**Where Σ changes the answer, not just the error bar.** Three places, all on the delivered path:
 
-| endpoint | source | verdict |
+1. $\sigma_f$ is the per-voxel error bar you report — via (16), $\sigma_{f_l} = 0.196$ and
+   $\sigma_{f_p} = 0.046$ on this chain, which the observed within-core scatter reproduces to 7 %.
+2. $w = 1/\sigma_f^2$ is the TV data weight, so Σ decides how hard each voxel resists smoothing.
+   Measured consequence: the σ-weighted TV moves the ROI $f_l$ RMSE by ×1.25 against the raw decode.
+3. Σ is the metric for the out-of-triangle MLE projection (§5.3) — a different Σ projects
+   infeasible ROI means somewhere else.
+
+Everything in §6.1's detectability calculation is built on $\sigma_{f_l}$, $\sigma_{f_p}$ and
+$n_{\text{eff}}$. Without Σ there is no error bar, hence no detection limit, hence no answer to
+"can it see 5 HU" on the new scanner.
+
+### Class C — the endpoints. **4 numbers, measured from rods** — this is the calibration
+
+| endpoint | this chain | needs |
 |---|---|---|
-| water | **free** — vendor water calibration makes water ≡ 0 intrinsic | works |
-| lipid | NIST, or the patient's own subcutaneous fat ROI | works; the choice is relative-vs-absolute, §5 |
-| protein | **NIST — keep it** | §3.1: $f_l$ is exactly immune, $f_p$ error is $\epsilon f_p$ |
+| water | (0, 0) — **free**, vendor water calibration makes it intrinsic | nothing |
+| lipid $q_l$ | (−111.76, −76.76) | known-composition rods |
+| protein $q_p$ | (257.74, 280.07) | known-composition rods |
 
-### Class D — the data-side correction. Needs known-composition references, but far fewer than the model stores
+An endpoint is a spectrum average $\int h(E)\,\mu(E)\,\mathrm dE$ and the effective $h(E)$ is not
+monoenergetic, so these are *not* the NIST values and cannot be computed — only measured. See §3.
+
+### Class D — the `poly2` surface. Almost entirely redundant with Class C
 
 | what | count | status |
 |---|---|---|
-| gain + offset per channel | **4** | **the irreducible fit** — §3.2 |
-| `poly2.cw`, `.cl`, `.cp` | 18 | *optional refinement* over the 4 above: 1.6× less $f_p$ scatter, not less bias |
-| `poly2.cl_affine` | 3 | same, for the integrated-HU channel |
-| `noise.bias_hu` | 2 | the offset half of the 4, stored separately |
+| `poly2.cw`, `.cl`, `.cp` | 18 | **≈ $Q^{-1}$ re-derived**; see §3.2 — buys ~10 % scatter over the 4 endpoint numbers |
+| `poly2.cl_affine` | 3 | integrated-HU channel |
+| `noise.bias_hu` | 2 | recon-vs-theory offset, diagnostic |
 | `tv.lambda` | 1 | GT-supervised; MC-SURE substitutes at ×1.024, or skip TV |
 | `tv.lambda_model.coeff` | 3 | already `default = false` |
 
-The cost of freezing the *surface* across a spectral shift is measured, in the sibling 4-material
-repo: held-out CCC ($f_l$/$f_p$) is **0.679 / 0.719 both-frozen** against **0.969 / 0.982
-both-recalibrated**. Freezing loses ~0.3 CCC — which is the argument for refitting *something*, not
-for refitting all 18.
+Freezing the *surface* across a spectral shift is measured in the sibling 4-material repo: held-out
+CCC ($f_l$/$f_p$) is **0.679 / 0.719 both-frozen** against **0.969 / 0.982 both-recalibrated**. But
+§3.2 shows what actually has to move is the 4 endpoints inside it, not 18 free coefficients.
 
 ### Class E — transfers as a form, verify the numbers
 
@@ -157,106 +189,111 @@ Adipose is only just usable in the other direction — it reads $f_p \approx -0.
 below the water–lipid edge, which is why the phantom's fat ring renders at ~0.8 lipid rather than
 1.0.
 
-### 3.2 The real constraint is the **data-side** correction, and it is cheap
+### 3.2 What actually moves between scanners is the **effective endpoints**
 
-The recovered HU of a known mixture is not its ideal mixture HU. Fitting
-$\mathrm{recon} = g\cdot\mathrm{theory} + b$ per channel over the 52 calibration rods gives
+Equation (1) defines an endpoint as a spectrum average $\int h(E)\,\mu(E)\,\mathrm dE$. The effective
+$h(E)$ is not monoenergetic — residual beam hardening, the vendor's VMI synthesis, the recon kernel
+— so the endpoints a scanner *realises* differ from the NIST ones. Fitting them directly from the 52
+rods, $m = f_l q_l + f_p q_p$ with no intercept (water is 0 by the vendor calibration):
 
-$$
-g_{70} = 0.9754,\ b_{70} = -2.68\ \mathrm{HU}
-\qquad
-g_{150} = 0.9592,\ b_{150} = +0.60\ \mathrm{HU} ,
-$$
+| | lipid | protein | $\operatorname{cond}$ |
+|---|---|---|---|
+| NIST | (−111.69, −81.21) | (270.58, 290.10) | 16.86 |
+| **effective, this chain** | **(−111.76, −76.76)** | **(257.74, 280.07)** | 14.10 |
+| shift | (−0.07, **+4.45**) | (**−12.84**, **−10.02**) | |
 
-i.e. a 2.5–4 % gain error plus a couple of HU of offset. No choice of endpoints fixes this, because
-it is a property of the data, not of the basis. And it is *amplified*: a data-side offset propagates
-as $\Delta\theta = G^{-1}\Delta m$, with **no $f_p$ suppression** —
+**The shift is anisotropic.** Lipid barely moves at 70 keV but +4.45 HU at 150; protein moves
+−12.8 and −10.0 HU. Each material's $\mu(E)$ has a different shape, so the same non-ideal $h(E)$
+displaces each endpoint differently. No scalar gain and no per-channel affine correction can
+represent this — an earlier revision of this page proposed exactly that, fitting
+$\mathrm{recon} = g\cdot\mathrm{theory}+b$, and it was a statistical patch on the wrong object.
 
-| $\Delta m$ (HU) | $\Delta f_l$ | $\Delta f_p$ |
-|---|---|---|
-| $(-2.26, +0.51)$ — this chain's measured bias | +0.076 | +0.023 |
-| $(-1.00, 0)$ | +0.028 | +0.008 |
-| $(0, +1.00)$ | +0.026 | +0.011 |
+That the endpoints are the whole story is checkable against `poly2` itself, whose linear part should
+then be $Q^{-1}$:
 
-One HU of uncorrected offset costs 0.008–0.011 in $f_p$, against a physiological $f_p$ whose whole
-mean is 0.032. **That** is the wall, and it is about the data, not the endpoints.
+| | `poly2` fitted | $Q^{-1}$, effective | $G^{-1}$, NIST |
+|---|---|---|---|
+| $f_l$ row | (−0.02424, +0.02265) | **(−0.02432, +0.02238)** | (−0.02782, +0.02595) |
+| $f_p$ row | (−0.00632, +0.00944) | **(−0.00666, +0.00970)** | (−0.00779, +0.01071)|
 
-Decoding the 129 physiological held-out ROIs (pool-then-decode, identical inputs) shows exactly what
-each correction buys:
+`poly2` reproduces $Q^{-1}$ to three decimals and misses the NIST $G^{-1}$ by ~15 %. **The 18
+coefficients are, to leading order, re-deriving 4 endpoint numbers.** §5.1 said as much — "the
+surface is nearly the linear inverse $G^{-1}$, with the curvature mopping up second-order recon
+nonlinearity" — the curvature terms are $O(10^{-5})$.
+
+Scored on the 129 physiological held-out ROIs, pool-then-decode:
 
 | decoder | numbers fitted | $f_l$ RMSE / bias | $f_p$ RMSE / bias |
 |---|---|---|---|
-| **A** `poly2` (ships) | 18 | 0.0213 / +0.0093 | **0.0052** / −0.0004 |
-| **B** analytic, theoretical only | **0** | 0.1115 / +0.1082 | 0.0373 / **+0.0362** |
-| **C** + constant offset | 2 | 0.0416 / +0.0320 | 0.0158 / +0.0131 |
-| **E** + affine, 2 anchors on the W–L edge | 4 | 0.0454 / −0.0352 | 0.0170 / −0.0141 |
-| **F** + affine, 3 anchors incl. one protein-bearing | 4 | 0.0265 / −0.0126 | **0.0085** / −0.0046 |
-| **D** + affine, all 52 rods | 4 | 0.0298 / +0.0145 | 0.0077 / +0.0003 |
+| `poly2` | 18 | 0.0213 / +0.0093 | 0.0052 / −0.0004 |
+| **$Q^{-1}$, effective endpoints** | **4** | **0.0238 / +0.0139** | **0.0055 / −0.0011** |
+| $G^{-1}$, NIST endpoints | 0 | 0.1115 / +0.1082 | 0.0373 / **+0.0362** |
 
-Read three things off it:
+Four measured numbers recover the 18-coefficient surface to within 10 % on $f_l$ and 6 % on $f_p$.
+Using NIST endpoints unmeasured leaves an $f_p$ bias of +0.036 against a true mean of 0.032 — larger
+than the signal, which is the same failure the `qrm_wlp` rods showed as $R^2 = -528$ for the ideal
+$G^{-1}$.
 
-1. **Zero-fit is not viable.** B's $f_p$ bias is +0.0362 against a true mean of 0.0319 — the bias
-   exceeds the signal. This is the same failure the `qrm_wlp` rods showed as $R^2 = -528$ for the
-   ideal $G^{-1}$; the mechanism is the gain error above, amplified by the 169° protein axis.
-2. **You do not need 18 coefficients.** An affine correction — 4 numbers — reaches $f_p$ RMSE
-   0.0077–0.0085 against `poly2`'s 0.0052. That is 1.5×, on a quantity whose own spread is 0.029.
-   `poly2` buys scatter, not correctness: D is *unbiased* (+0.0003).
-3. **The anchors must span the protein direction.** Two anchors on the water–lipid edge (E — the
-   pair a patient actually offers) leave $f_p$ bias −0.0141, still 44 % of the mean signal. Adding
-   **one** protein-bearing known point (F) halves the RMSE and cuts the bias to −0.0046, essentially
-   matching the full 52-rod fit.
-
-So the irreducible requirement is not a protein *endpoint* and not a designed rod *set*. It is **one
-protein-bearing point of known composition**, which a patient cannot supply — muscle being
-disqualified by §3.1's table.
+**So the calibration is: measure $q_l$ and $q_p$ on the new scanner.** Not a correction, not a
+surface — the endpoints themselves, which is what `calibration_comparison.md` §1 slot 2 has said all
+along.
 
 ---
 
-## 4. The recipe, by what you are willing to scan
+## 4. The recipe — two measurements, in this order
 
-### Tier 0 — patient only, no phantom
+### Step 1 — the noise model Σ. From the patient images, no phantom
 
-Runnable, with a stated bias. Water is free (vendor calibration), subcutaneous fat gives the lipid
-anchor, $p_p$ is theoretical, and σ/ρ come from the patient's own uniform tissue. That is decoder
-**E**: $f_l$ RMSE 0.045, $f_p$ RMSE 0.017 with a −0.014 bias. Usable for $f_l$; for $f_p$ the bias
-is 44 % of the physiological mean, so quote $f_p$ only as a *relative* change between groups on the
-same protocol, never as an absolute composition.
+| | how |
+|---|---|
+| $\sigma_{70}(\mathrm{HU})$, $\sigma_{150}(\mathrm{HU})$ | within-ROI standard deviation over several *uniform* regions at different HU levels — subcutaneous fat, liver, blood pool — then fit $\sigma = a\,\mathrm{HU}+b$ per channel |
+| ρ | correlation of the paired within-ROI residuals between the two channels |
+| $n_{\text{eff}}$ divisor | lag-1 autocorrelation of a uniform region |
 
-If $f_p$ is not the point, prefer the 2-material W/L model outright — it is fully self-calibratable
-and, at 70/150 keV, more accurate where they overlap: measured subcutaneous-fat $\sigma(f_l)
-\approx 0.09$ for 2-material against 0.25 for 3-material.
+No known composition is needed, so this costs nothing beyond the patient scans you already have. It
+is also the part that moves most between protocols, and it is what makes the method
+noise-*aware*: it produces $\sigma_f$, the TV weight $w = 1/\sigma_f^2$, and the §5.3 metric.
 
-### Tier 1 — one protein-bearing reference (the cheap fix, and the recommended one)
+### Step 2 — the endpoints $q_l$, $q_p$. Needs known composition
 
-| step | what | effort |
-|---|---|---|
-| 1 | Scan **three** known-composition references on the patient protocol: water, a lipid, and **one protein-bearing** | one scan, three rods |
-| 2 | Fit the affine correction $\mathrm{recon} = g\cdot\mathrm{theory} + b$ per channel | 4 numbers, least squares |
-| 3 | Keep the theoretical endpoints unchanged | free |
-| 4 | Re-measure σ ladders and ρ — from the rods *or* the patients | free |
-| 5 | Refit λ, or skip it | see below |
+| | how |
+|---|---|
+| $q_l$, $q_p$ | scan rods of known W/L/P composition on the patient protocol; solve $m = f_l q_l + f_p q_p$ per channel by least squares — **4 numbers**, no intercept |
+| water | nothing to do — (0, 0) by the vendor water calibration |
 
-This is decoder **F**: $f_p$ RMSE 0.0085, bias −0.0046 — within 1.6× of the 18-coefficient surface,
-from three rods and four fitted numbers. **The third rod is the whole point**; two rods on the
-water–lipid edge (Tier 0) leave three times the bias.
+Two rods suffice in principle (two unknowns per channel); more is steadier. They must span the
+**protein direction** — rods sitting only on the water–lipid edge pin $q_l$ well and extrapolate
+$q_p$, which is where the 169° sliver of §1 does its damage.
 
-### Tier 1b — a full rod set, if you want `poly2` back
+### Then
 
-Scanning a set spanning the triangle and refitting all 18 coefficients recovers $f_p$ RMSE 0.0052.
-That is a 1.6× scatter improvement over Tier 1 for substantially more phantom work; take it only if
-per-ROI $f_p$ scatter is what limits your study. Verify either tier against §2.5's falsifiability
-check — recon-vs-theory per rod should be within a few HU.
+Decode $\theta = Q^{-1}m$, $f_w = 1-f_l-f_p$; propagate $\sigma_f$ through (16) using Step 1's Σ;
+either weight the TV by $w = 1/\sigma_f^2$ or skip TV and report ROI means. Verify against §2.5's
+falsifiability check — recon-vs-theory per rod should be within a few HU.
 
-For λ, ground truth is unavailable at deployment. MC-SURE was measured as the GT-free alternative on
-this chain: it picks λ = 8.0 against the GT-supervised 12.12 and costs ×1.024 per-voxel RMSE — i.e.
-essentially free. Or skip TV entirely and report ROI means, which is what every accuracy number in
-§6 is anyway.
+For λ there is no ground truth at deployment. MC-SURE was measured as the GT-free alternative on
+this chain: it picks λ = 8.0 against the GT-supervised 12.12 at ×1.024 per-voxel RMSE — essentially
+free. Or skip TV entirely, which is what every accuracy number in §6 does anyway.
 
-### Tier 2 — add a low-keV VMI
+### If you cannot scan rods
 
-If the scanner can synthesise 40–50 keV, use it. $\operatorname{cond}(G)$ 16.86 → 4.76 is the only
-change on this list that makes **per-voxel** $f_p$ meaningful rather than a $\sqrt N$ ROI quantity.
-Everything in Tier 1 still applies; the rods get easier to fit, not unnecessary.
+Water is still (0, 0) and subcutaneous fat can stand in for $q_l$. $q_p$ then stays theoretical,
+which costs little *directly* — §3.1 shows $f_l$ is algebraically immune and $f_p$ moves only by
+$\epsilon f_p$ — but you lose the anisotropic part of the endpoint shift, which is largest exactly
+on protein (−12.8, −10.0 HU on this chain). Expect $f_p$ to carry a bias of order its own mean:
+quote it as a *relative* change between groups on one protocol, never as an absolute composition.
+$f_l$ is fine.
+
+If $f_p$ is not the point of the study, prefer the 2-material W/L model outright — fully
+self-calibratable and, at 70/150 keV, more accurate where they overlap: measured subcutaneous-fat
+$\sigma(f_l) \approx 0.09$ against 0.25 for 3-material.
+
+
+### If you get to choose the VMI energies
+
+Take a low one. $\operatorname{cond}(G)$ 16.86 → 4.76 at 40/70 keV is the only change on this list
+that makes **per-voxel** $f_p$ meaningful rather than a $\sqrt N$ ROI quantity. Both steps above
+still apply — the rods get easier to fit, not unnecessary.
 
 ---
 
@@ -285,12 +322,18 @@ Note also that endpoint accuracy matters most in the **low** channel: water/lipi
 
 ## 6. One-line summary
 
-**Keep the theoretical endpoints — all three, protein included.** What does not transfer is the
-data-side gain/offset, and that needs three known-composition references, one of which must carry
-protein. Four fitted numbers get you within 1.6× of the shipped 18-coefficient surface, and
-*unbiased*; the surface only buys scatter. Patient-only is runnable for $f_l$ but leaves $f_p$
-biased by ~44 % of its own mean. And if the VMI energies are yours to choose, pick a low one, not a
-middle one.
+Two measurements, and they multiply through $\sigma_f^2 = \nabla f^{\mathsf T}\Sigma\nabla f$:
+
+1. **Σ — the noise model.** $\sigma_{70}$, $\sigma_{150}$, ρ, from *uniform* regions of the patient's
+   own images. No known composition, so no phantom. This is the most protocol-sensitive part of the
+   model (ρ 0.787 here vs 0.43 on a real NAEOTOM) and it is what makes the method noise-aware: it
+   sets the error bar, the TV weight, and the out-of-triangle metric.
+2. **$Q$ — the endpoints.** $q_l$ and $q_p$, 4 numbers, from rods of *known composition*. An
+   endpoint is a spectrum average, so it cannot be computed for a new scanner, only measured — and
+   its shift is anisotropic, so no gain or offset correction substitutes.
+
+Then $\theta = Q^{-1}m$. The 18 `poly2` coefficients are re-deriving those same 4 endpoint numbers
+and can be dropped for ~10 % scatter. And if the VMI energies are yours to choose, pick a low one.
 
 ## 7. Reproducing the numbers on this page
 
