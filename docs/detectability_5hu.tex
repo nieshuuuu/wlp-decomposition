@@ -1,0 +1,326 @@
+% Standalone derivation extracted from wlp_decomposition_math.md §6.1.
+% The Markdown document remains the SSoT; every number here is the delivered estimator on the
+% physiological held-out set, as written to wlp_model_70_150.toml by the notebook.
+% Build: pdflatex detectability_5hu.tex   (twice, for the ToC-free cross-references)
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{microtype}
+\usepackage[table]{xcolor}
+\usepackage[colorlinks=true,linkcolor=black,urlcolor=blue!60!black]{hyperref}
+
+\sisetup{detect-all, group-digits=integer}   % never split the decimal part: 0.023923, not 0.023 923
+\newcommand{\HU}{\ensuremath{\mathrm{HU}}}
+\newcommand{\dHU}[1]{\ensuremath{\delta_{\mathrm{HU}}^{(#1)}}}
+\newcommand{\RMSE}{\ensuremath{\operatorname{RMSE}}}
+\newcommand{\neff}{\ensuremath{n_{\text{eff}}}}
+
+\title{Can a water/lipid/protein decomposition resolve the 5\,\HU\ FAI margin?}
+\author{Derivation from the QRM-thorax phantom, physiological composition set}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2.5em}
+
+\begin{abstract}
+\noindent
+Healthy and diseased pericoronary fat differ by about \SI{5}{\HU} in attenuation --- the
+perivascular fat attenuation index (FAI) of Antonopoulos \emph{et al.}, \emph{Sci.\ Transl.\ Med.}
+\textbf{9}, eaal2658 (2017). That is the entire clinical margin. This note propagates the measured
+region-level error of a dual-energy water/lipid/protein decomposition through the attenuation
+levers to ask whether \SI{5}{\HU} survives it. The answer is that it does on a cohort and does not
+on a single patient: the worst-direction margin is $S_{\min}=1.65$, so $n\ge 3$ regions of interest
+per group separate two groups at \SI{95}{\percent}, while one region gives $p=0.099$. Photon noise
+is not the binding term --- it sits \num{13} times below the total error.
+\end{abstract}
+
+\section{Setup}
+
+Inflammation suppresses adipocyte lipid accumulation, so inflamed fat holds less lipid and more
+aqueous phase. That is a displacement in the composition triangle, which is the coordinate this
+decomposition measures directly, rather than the single attenuation number the FAI reports.
+
+\paragraph{Known.}
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+symbol & value & source \\
+\midrule
+$\Delta\HU$                       & \SI{5}{\HU}                    & FAI healthy vs.\ diseased, Antonopoulos 2017 \\
+$p_w(70),\,p_l(70),\,p_p(70)$     & $0,\ -111.69,\ +270.58$ \HU    & basis endpoints at \SI{70}{\kilo\electronvolt} \\
+$\RMSE(f_l)$                      & \num{0.023923}                 & delivered estimator, physiological set, $n=129$ \\
+$\RMSE(f_p)$                      & \num{0.005285}                 & delivered estimator, physiological set, $n=129$ \\
+$\sigma_{f_l},\ \sigma_{f_p}$      & \num{0.196}, \num{0.046}       & per-voxel decode noise \\
+$\neff$                           & $N/2.1$                        & correlated-noise effective count (lag-1 ACF \num{0.53}) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Want to know.} The smallest attenuation shift resolvable at the region level, in \HU,
+and how it compares with \SI{5}{\HU}.
+
+\paragraph{Assumptions.}
+\begin{enumerate}\itemsep0pt
+  \item The composition shift is small enough that the decode is locally affine.
+  \item The region of interest is large enough that its mean is the reported quantity.
+  \item The phantom \RMSE\ transfers to real pericoronary fat. No phantom can establish this.
+\end{enumerate}
+Note what is \emph{not} assumed: $f_p$ is free. Fixing it is the two-material model, treated in
+Step~3b.
+
+\section{Derivation}
+
+\subsection*{Step 1 --- the effect is a vector, not a scalar}
+
+Eliminating $f_w = 1-f_l-f_p$ by closure, the mixture rule gives the attenuation at either energy
+as a linear form in the two free fractions:
+\begin{equation}
+\Delta\HU_E \;=\; \Delta f_l\,(p_l-p_w)_E \;+\; \Delta f_p\,(p_p-p_w)_E ,
+\end{equation}
+and at \SI{70}{\kilo\electronvolt}, where $p_w=0$ by construction,
+\begin{equation}
+\Delta\HU_{70} \;=\; -111.69\,\Delta f_l \;+\; 270.58\,\Delta f_p .
+\label{eq:lever}
+\end{equation}
+Protein is the stiffer lever by $270.58/111.69 = 2.42$: one volume-percent of protein moves
+attenuation \num{2.42} times as far as one volume-percent of lipid.
+
+\subsection*{Step 1a --- the effect is a \SI{120}{\kilo\volt} number, the levers are \SI{70}{\kilo\electronvolt}}
+
+The FAI is read off a single-energy \SI{120}{\kilo\volt} coronary CT angiogram, so effect and levers
+live on different scales. Combining them is legitimate because after beam-hardening correction and
+water calibration a \SI{120}{\kilo\volt} beam behaves as monoenergetic at
+$E_{\text{eff}} = \SI{70.0}{\kilo\electronvolt}$. The residual disagreement on the lipid lever at
+fixed $E_{\text{eff}}$ is $|{-111.69}-({-108.86})| = \SI{2.8}{\HU}$, i.e.\ \SI{2.5}{\percent} ---
+negligible against the margins below.
+
+The caveat is $E_{\text{eff}}$ itself, not the lever: a $\pm\SI{5}{\kilo\electronvolt}$ error in
+$E_{\text{eff}}$ moves $f_w$ by $\pm 0.023$ to $\pm 0.04$, the size of the entire effect. That error
+is \emph{common-mode} --- the same scanner and protocol image both the healthy and the diseased fat
+--- so it largely cancels in a \emph{difference} and this calculation survives. It does not cancel
+in an \emph{absolute} composition, so $E_{\text{eff}}$ must be pinned per scanner before any
+absolute $f_l$ is quoted.
+
+\subsection*{Step 1b --- the two pure routes to \texorpdfstring{\SI{5}{\HU}}{5 HU}}
+
+Setting each term of \eqref{eq:lever} alone to $+\SI{5}{\HU}$:
+\begin{equation}
+\Delta f_l \;=\; \frac{5}{-111.69} \;=\; -0.0448 ,
+\qquad
+\Delta f_p \;=\; \frac{5}{270.58} \;=\; +0.0185 .
+\label{eq:pure}
+\end{equation}
+Losing \SI{4.5}{\percent} lipid by volume and gaining \SI{1.85}{\percent} protein raise the FAI by
+the identical \SI{5}{\HU}. Both signs are correct for inflammation --- adipocytes shrink, so less
+triglyceride and more protein-bearing cytoplasm --- so the real shift is a \textbf{mixture of the
+two, and both push attenuation the same way}.
+
+\subsection*{Step 2 --- one detection limit per axis, in \texorpdfstring{\HU}{HU}}
+
+Push each fraction's region-level error through its own lever:
+\begin{align}
+\dHU{l} &= \RMSE(f_l)\,\bigl|p_l-p_w\bigr| = 0.023923 \times 111.69 = \SI{2.67}{\HU}, \\
+\dHU{p} &= \RMSE(f_p)\,\bigl|p_p-p_w\bigr| = 0.005285 \times 270.58 = \SI{1.43}{\HU}.
+\end{align}
+The protein axis has the \textbf{smaller} detection limit despite protein being the harder fraction
+in relative terms: its lever is \num{2.42} times longer, which more than repays its narrower range.
+A detection limit is the \emph{smallest} resolvable change, not the largest --- a shift under
+\SI{2.67}{\HU} on the lipid axis is indistinguishable from error, and larger shifts are easier.
+
+\subsection*{Step 3 --- the margin, and its worst direction}
+
+Along each pure axis the signal-to-noise ratio of the measurement is
+\begin{equation}
+S_l = \frac{5}{2.67} = 1.87 ,
+\qquad
+S_p = \frac{5}{1.43} = 3.50 .
+\end{equation}
+A real shift is a mixture. If a fraction $\alpha$ of the \SI{5}{\HU} is carried by lipid and
+$1-\alpha$ by protein, the two independent measurements combine in quadrature,
+$S(\alpha)^2 = (\alpha S_l)^2 + ((1-\alpha)S_p)^2$, minimised at
+$\alpha^\star = S_p^2/(S_l^2+S_p^2) = 0.78$:
+\begin{equation}
+\frac{1}{S_{\min}^2} = \frac{1}{S_l^2} + \frac{1}{S_p^2}
+\quad\Longrightarrow\quad
+S_{\min} = \frac{S_l S_p}{\sqrt{S_l^2+S_p^2}}
+         = \frac{1.87\times 3.50}{\sqrt{1.87^2+3.50^2}} = 1.65 .
+\label{eq:smin}
+\end{equation}
+Splitting a fixed attenuation budget across two channels drops each component below its own
+threshold, and quadrature does not repay the loss, so the mixed direction is the hard case.
+\textbf{The margin is \numrange{1.65}{3.50} depending on which way the composition moves, and
+\num{1.65} is the number to quote.}
+
+\subsection*{Step 3b --- what the FAI cannot do, and this can}
+
+The two displacements of \eqref{eq:pure} produce the \emph{same} \SI{5}{\HU} and are therefore the
+same FAI reading, but they are different physiology: one is lipid depletion, the other a
+protein-bearing cytoplasm fraction. A single attenuation number is one linear functional of a
+two-dimensional displacement, so it cannot separate them; this is not a matter of precision. The
+decomposition measures both coordinates, each with its own error bar from Step~2, which is what
+converts an attenuation index into a composition.
+
+\textbf{A two-material water/lipid fit does not sidestep this --- it is worse.} Forced to $f_p=0$,
+it must absorb any true protein change into a spurious water/lipid shift, and by the \num{2.42}
+lever ratio it will over-report that shift by roughly that factor.
+
+\subsection*{Step 4 --- how many regions separate two groups}
+
+For two group means of $n$ regions each, separation at the \SI{95}{\percent} level requires
+\begin{equation}
+\frac{S}{\sqrt{2/n}} \ge 1.96
+\quad\Longrightarrow\quad
+n \ge 2\left(\frac{1.96}{S}\right)^{2}
+=\begin{cases}
+2\,(1.96/3.50)^2 = 0.63 & \text{pure protein } (S_p) \\[2pt]
+2\,(1.96/1.65)^2 = 2.82 & \text{worst mixture } (S_{\min})
+\end{cases}
+\end{equation}
+since the difference of two means carries $\sqrt2$ times the single-mean error. \textbf{So $n\ge3$
+regions per group in the worst direction} (one in the best): a \emph{cohort} comparison is
+comfortable, a \emph{single-patient} call is not, since one region gives $S_{\min}=1.65\sigma$, or
+$p=0.099$ two-sided.
+
+\paragraph{Which threshold applies.} $k=1.96$ is the \SI{95}{\percent} two-sided quantile for
+hypothesis testing on known error bars at a known location. The Rose criterion
+$\mathrm{SNR}\ge3$--$5$ covers a different task --- visual search for a lesion of unknown position
+--- so it is the wrong bar here, but its price is:
+
+\begin{center}
+\begin{tabular}{@{}llc@{}}
+\toprule
+criterion & task & $n$ per group \\
+\midrule
+$k=1.96$ & \SI{95}{\percent} two-sided, two group means & \textbf{3} \\
+$k=3$    & Rose, conservative                            & 7 \\
+$k=5$    & Rose, strict                                  & 19 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Step 5 --- how much of that error is photon noise}
+
+A pericoronary region is the radial fat layer of thickness $d$ around a vessel of diameter $d$, over
+a length $L$. Its area is exactly
+\begin{equation}
+A = \pi\!\left[\left(\tfrac{3d}{2}\right)^2 - \left(\tfrac{d}{2}\right)^2\right] = 2\pi d^2 ,
+\qquad V = 2\pi d^2 L .
+\end{equation}
+For a proximal right coronary artery, $d=\SI{3.5}{\milli\meter}$ and $L=\SI{40}{\milli\meter}$ give
+$V = 2\pi(3.5)^2(40) = \SI{3079}{\cubic\milli\meter}$. At
+$0.4\times0.4\times\SI{0.5}{\milli\meter}$ voxels (\SI{0.08}{\cubic\milli\meter}), keeping the
+$\eta=\SI{60}{\percent}$ of voxels far enough from the boundary to be partial-volume-clean,
+\begin{equation}
+N = \eta\,\frac{V}{v} = 0.6\times\frac{3079}{0.08} = \num{23100} ,
+\qquad
+\neff = \frac{N}{2.1} = \num{11000} .
+\end{equation}
+The standard error of the region mean on each fraction, and its attenuation equivalent through that
+fraction's lever:
+\begin{align}
+\operatorname{SEM}(f_l) &= \frac{0.196}{\sqrt{\num{11000}}} = 0.0019
+  \;\Rightarrow\; 0.0019\times111.69 = \SI{0.21}{\HU}, \\
+\operatorname{SEM}(f_p) &= \frac{0.046}{\sqrt{\num{11000}}} = 0.00044
+  \;\Rightarrow\; 0.00044\times270.58 = \SI{0.12}{\HU}.
+\end{align}
+Per-voxel speckle averages down as $\sqrt{\neff}$, with $\neff<N$ only because the two energies
+share noise. Combining the two axes as in \eqref{eq:smin} gives $S^{\text{noise}}_{\min} = 20.8$, a
+\textbf{noise-only detection limit of $5/20.8 = \SI{0.24}{\HU}$}. None of the inputs to this step
+depend on the composition distribution, so it is unchanged whichever set anchors the rest.
+
+\subsection*{Step 6 --- the verdict}
+
+Put the worst-direction limits side by side. Total error gives $5/S_{\min} = 5/1.65 =
+\SI{3.03}{\HU}$; noise alone gives \SI{0.24}{\HU}:
+\begin{equation}
+\underbrace{\SI{0.24}{\HU}}_{\text{noise only}}
+\;\ll\;
+\underbrace{\SI{3.03}{\HU}}_{\text{total error}}
+\;<\;
+\underbrace{\SI{5}{\HU}}_{\text{effect}} ,
+\qquad
+\frac{3.03}{0.24} = 13 .
+\end{equation}
+Noise contributes \textbf{13 times less} than the total error. Averaging a realistic pericoronary
+region has already driven photon noise to \SI{0.24}{\HU}, a factor of \num{21} below the effect ---
+so \textbf{noise is not what limits \SI{5}{\HU} detection; systematic accuracy is.} The
+\SI{3.03}{\HU} floor is calibration-surface error and partial-volume bias, and it is the only term
+worth attacking. Concretely: a denoising improvement of $2\times$ buys \SI{0.1}{\HU} and changes
+nothing, while removing the $-\SI{10.5}{\percent}$ composition bias would move the floor by more
+than the entire noise budget.
+
+This also settles the dose question from the other side. The scan can be run at $\div4.25$ the
+shipped tube current --- $\sigma_{70}$ from \num{9.7} to \SI{19.8}{\HU}, a conventional-CT noise
+level --- for about one percentage point of $R^2$, precisely because the term it inflates is
+already 13 times below the binding one.
+
+\subsection*{Step 6b --- the same margin on the whole-triangle stress test}
+
+Steps 2--6 are anchored on the physiological composition set. The levers $|p_l|=111.69$ and
+$|p_p|=270.58$ \HU\ are endpoint constants, not statistics, so re-anchoring on the spanning set
+(compositions uniform over the whole water/lipid/protein triangle) moves the whole margin with the
+\RMSE\ and with nothing else:
+
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+quantity & \textbf{physiological set} & spanning set \\
+\midrule
+$\RMSE(f_l)$, delivered            & \textbf{\num{0.023923}} & \num{0.023616} \\
+$\RMSE(f_p)$, delivered            & \textbf{\num{0.005285}} & \num{0.006795} \\
+$\dHU{l}$                          & \textbf{\SI{2.67}{\HU}} & \SI{2.64}{\HU} \\
+$\dHU{p}$                          & \textbf{\SI{1.43}{\HU}} & \SI{1.84}{\HU} \\
+$S_l$ / $S_p$                      & \textbf{1.87 / 3.50}    & 1.90 / 2.72 \\
+$S_{\min}$                         & \textbf{1.65}           & 1.56 \\
+total-error floor $5/S_{\min}$     & \textbf{\SI{3.03}{\HU}} & \SI{3.22}{\HU} \\
+$n$ per group at $k=1.96$          & \textbf{3}              & 4 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent\textbf{The physiological advantage is entirely in the protein channel.} On $f_l$ the two
+sets are a dead heat --- \num{0.023923} against \num{0.023616}, so $\dHU{l}$ is \SI{2.67}{\HU}
+physiological against \SI{2.64}{\HU} spanning, i.e.\ marginally \emph{worse}. The whole of the
+improvement in $S_{\min}$ comes from $\RMSE(f_p)$, \num{0.005285} against \num{0.006795}, which is
+\SI{22}{\percent} lower and rides the \num{2.42} times longer protein lever. The honest statement is
+therefore not that the estimator is more accurate inside the adipose band in general; it is more
+accurate on protein, whose physiological range is narrow, and protein is the channel carrying the
+attenuation sensitivity.
+
+\section{Why the round-trip attenuation residual is the wrong metric}
+
+Mapping each region's decode back to \HU\ and comparing against the truth-composition \HU\ gives a
+much more flattering number: at \SI{150}{\kilo\electronvolt}, \SI{100}{\percent} of regions fall
+under \SI{5}{\HU} on both sets, mean \SI{2.16}{\HU} physiological and \SI{1.61}{\HU} spanning. Read
+naively that says the method already resolves the \SI{5}{\HU} margin outright, on every region.
+
+It does not. That statistic is \textbf{not} the detection limit, because it lives in attenuation
+space: the composition triangle is a near-collinear sliver, $\operatorname{cond}(G) = 16.9$, so a
+composition error along its degenerate direction changes the predicted attenuation almost not at
+all. It stays small even when $f_l$ is badly wrong. Detectability must be computed in the fraction
+domain and converted to \HU\ at the end, which is what Steps 1--3 do, rather than measured as an
+attenuation residual.
+
+\section{Conclusion}
+
+On a cohort, yes; on a single patient, no. With $S_{\min} = 1.65 < 1.96$, one pericoronary region
+cannot call healthy versus diseased at \SI{95}{\percent} --- the \SI{5}{\HU} margin is \num{1.65}
+standard errors, $p\approx0.10$. Three regions per group clears it.
+
+Two caveats outrank the arithmetic. First, $S_{\min}=1.65$ assumes the phantom \RMSE\ transfers to
+real pericoronary fat, and every entry in the transfer list argues it will degrade. Second, the
+round-trip residual of the previous section looks far better than this and is not the detection
+limit.
+
+The genuinely new capability is Step~1b: the two displacements give the same FAI reading and are
+different physiology. A single attenuation number is one linear functional of a two-dimensional
+displacement and cannot separate them at any precision. This decomposition measures both coordinates
+with their own error bars --- and a two-material water/lipid fit is worse than useless there, since
+forcing $f_p=0$ absorbs any true protein change into a spurious water/lipid shift, over-reported by
+roughly the \num{2.42} lever ratio.
+
+\end{document}

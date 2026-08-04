@@ -882,19 +882,23 @@ decomposition measures directly.
 | symbol | value | source |
 |---|---|---|
 | $\Delta\mathrm{HU}$ | 5 HU | FAI healthy-vs-diseased effect, Antonopoulos 2017 |
-| $\mathrm{HU}_w(70),\ \mathrm{HU}_l(70)$ | $0,\ -111.7$ HU | endpoints, §7 |
-| $\operatorname{RMSE}(f_l)$ | 0.024 | delivered estimator, **spanning set**, §6 |
-| $\sigma_{f_l}$ | 0.196 | per-voxel, §5.4 worked example |
+| $p_w(70),\ p_l(70),\ p_p(70)$ | $0,\ -111.69,\ +270.58$ HU | endpoints, §7 |
+| $\operatorname{RMSE}(f_l)$ | 0.023923 | delivered estimator, **physiological set**, §6 |
+| $\operatorname{RMSE}(f_p)$ | 0.005285 | delivered estimator, **physiological set**, §6 |
+| $\sigma_{f_l},\ \sigma_{f_p}$ | 0.196, 0.046 | per-voxel, §5.4 worked example |
 | $n_{\text{eff}}$ | $N/2.1$ | correlated-noise effective count, §6 |
 
 **Want to know.** The smallest attenuation shift this method can resolve at the region level, in HU,
 and how it compares with 5 HU.
 
+**Anchor.** The steps below are anchored on the **physiological** set, because that is the
+composition band pericoronary fat actually occupies; the spanning set's whole-triangle counterpart
+is carried alongside in Step 6b. Both are the *delivered* estimator, the one `wlp_apply` ships.
+
 **Assumptions.** (i) The composition shift is small enough that the decode is locally affine — it is,
-by (3). (ii) The ROI is large enough that its mean is the reported quantity. (iii) The spanning-set
-RMSE transfers to pericoronary fat; the physiological set tests exactly that assumption on this
-phantom (Step 6b), but neither set is a patient, which §8 is explicit about. Note what is *not*
-assumed: $f_p$ is
+by (3). (ii) The ROI is large enough that its mean is the reported quantity. (iii) The phantom RMSE
+transfers to pericoronary fat — no phantom can establish this, and §8 lists the reasons it will
+degrade. Note what is *not* assumed: $f_p$ is
 free. Fixing it is the two-material model (Step 3b).
 
 ---
@@ -949,43 +953,44 @@ the same way**.
 its own lever:
 
 $$
-\delta_{\mathrm{HU}}^{(l)} = \operatorname{RMSE}(f_l)\,\bigl|p_l - p_w\bigr| = 0.024 \times 111.7 = 2.7\ \mathrm{HU},
+\delta_{\mathrm{HU}}^{(l)} = \operatorname{RMSE}(f_l)\,\bigl|p_l - p_w\bigr| = 0.023923 \times 111.69 = 2.67\ \mathrm{HU},
 \qquad\qquad (24)
 $$
 $$
-\delta_{\mathrm{HU}}^{(p)} = \operatorname{RMSE}(f_p)\,\bigl|p_p - p_w\bigr| = 0.007 \times 270.6 = 1.9\ \mathrm{HU}.
+\delta_{\mathrm{HU}}^{(p)} = \operatorname{RMSE}(f_p)\,\bigl|p_p - p_w\bigr| = 0.005285 \times 270.58 = 1.43\ \mathrm{HU}.
 \qquad\qquad (25)
 $$
 
 The protein axis has the **smaller** HU detection limit despite protein being the harder fraction in
 relative terms — its lever is 2.4× longer, which more than repays its narrower range. A detection
-limit is the *smallest* resolvable change, not the largest: a shift under 2.7 HU is
-indistinguishable from error, and larger shifts are easier.
+limit is the *smallest* resolvable change, not the largest: a shift under 2.67 HU on the lipid axis
+is indistinguishable from error, and larger shifts are easier.
 
 **Step 3 — the margin, and its worst direction.** Along each pure axis the signal-to-noise ratio of
 the measurement is
 
 $$
-S_l = \frac{5}{2.7} = 1.9 ,
+S_l = \frac{5}{2.67} = 1.87 ,
 \qquad
-S_p = \frac{5}{1.9} = 2.6 .
+S_p = \frac{5}{1.43} = 3.50 .
 \qquad\qquad (26)
 $$
 
 A real shift is a mixture. If a fraction $\alpha$ of the 5 HU is carried by lipid and $1-\alpha$ by
 protein, the two independent measurements combine in quadrature, $S(\alpha)^2 = (\alpha S_l)^2 +
-((1-\alpha)S_p)^2$, which is minimised at $\alpha^\star = S_p^2/(S_l^2+S_p^2) = 0.67$:
+((1-\alpha)S_p)^2$, which is minimised at $\alpha^\star = S_p^2/(S_l^2+S_p^2) = 0.78$:
 
 $$
 \frac{1}{S_{\min}^{2}} = \frac{1}{S_l^{2}} + \frac{1}{S_p^{2}}
 \qquad\Longrightarrow\qquad
-S_{\min} = \frac{S_l S_p}{\sqrt{S_l^2 + S_p^2}} = \frac{1.9 \times 2.6}{\sqrt{1.9^2+2.6^2}} = 1.5 .
+S_{\min} = \frac{S_l S_p}{\sqrt{S_l^2 + S_p^2}}
+= \frac{1.87 \times 3.50}{\sqrt{1.87^2+3.50^2}} = 1.65 .
 \qquad\qquad (27)
 $$
 
 Splitting a fixed HU budget across two channels drops each component below its own threshold, and
 quadrature does not repay the loss, so the mixed direction is the hard case. **The margin is
-1.5–2.6× depending on which way the composition moves, and 1.5× is the number to quote.**
+1.65–3.50× depending on which way the composition moves, and 1.65× is the number to quote.**
 
 **Step 3b — what the FAI cannot do, and this can.** The displacements
 
@@ -1012,15 +1017,16 @@ $$
 \qquad\Longrightarrow\qquad
 n \;\ge\; 2\left(\frac{1.96}{S}\right)^{2}
 = \begin{cases}
-2\,(1.96/2.6)^2 = 1.1 & \text{pure protein } (S_p)\\
-2\,(1.96/1.5)^2 = 3.3 & \text{worst mixture } (S_{\min})
+2\,(1.96/3.50)^2 = 0.63 & \text{pure protein } (S_p)\\
+2\,(1.96/1.65)^2 = 2.82 & \text{worst mixture } (S_{\min})
 \end{cases}
 \qquad\qquad (28)
 $$
 
-since the difference of two means carries $\sqrt2$ times the single-mean error. **$n \ge 4$ ROIs per
-group in the worst direction** (2 in the best): a *cohort* comparison is comfortable, a
-*single-patient* call is not, since one ROI gives $S_{\min} = 1.5\sigma$, or $p = 0.13$ two-sided.
+since the difference of two means carries $\sqrt2$ times the single-mean error. **$n \ge 3$ ROIs per
+group in the worst direction** (1 in the best): a *cohort* comparison is comfortable, a
+*single-patient* call is not, since one ROI gives $S_{\min} = 1.65\sigma$, or $p = 0.099$
+two-sided.
 
 **Which threshold applies.** $k = 1.96$ is the 95 % two-sided quantile for hypothesis testing on
 known error bars at a known location. The Rose criterion $\mathrm{SNR} \ge 3$–5 covers a different
@@ -1029,9 +1035,9 @@ is:
 
 | criterion | task | $n$ per group |
 |---|---|---|
-| $k = 1.96$ | 95 % two-sided, two group means | **4** |
-| $k = 3$ | Rose, conservative | 8 |
-| $k = 5$ | Rose, strict | 22 |
+| $k = 1.96$ | 95 % two-sided, two group means | **3** |
+| $k = 3$ | Rose, conservative | 7 |
+| $k = 5$ | Rose, strict | 19 |
 
 **Step 5 — how much of that error is noise?** A pericoronary ROI is the radial fat layer of
 thickness $d$ around a vessel of diameter $d$, over a length $L$. Its area is exactly
@@ -1074,62 +1080,63 @@ the two energies share noise. Combining the two axes as in Step 3 gives
 $S^{\text{noise}}_{\min} = 21$, a **noise-only detection limit of $5/21 = 0.24$ HU**.
 
 **Step 6 — the verdict.** Put the worst-direction limits side by side. Total error gives
-$5/S_{\min} = 5/1.5 = 3.3$ HU; noise alone gives 0.24 HU:
+$5/S_{\min} = 5/1.65 = 3.03$ HU; noise alone gives 0.24 HU:
 
 $$
 \underbrace{0.24\ \mathrm{HU}}_{\text{noise only}}
 \;\ll\;
-\underbrace{3.3\ \mathrm{HU}}_{\text{total error}}
+\underbrace{3.03\ \mathrm{HU}}_{\text{total error}}
 \;<\;
 \underbrace{5\ \mathrm{HU}}_{\text{effect}},
 \qquad
-\frac{3.3}{0.24} = 14 .
+\frac{3.03}{0.24} = 13 .
 \qquad\qquad (33)
 $$
 
-Noise contributes **14× less** than the total error. Averaging a realistic pericoronary ROI has
+Noise contributes **13× less** than the total error. Averaging a realistic pericoronary ROI has
 already driven photon noise to 0.24 HU, a factor of 21 below the effect — so **noise is not what
-limits 5 HU detection; systematic accuracy is.** The 3.3 HU floor is calibration-surface error and
+limits 5 HU detection; systematic accuracy is.** The 3.03 HU floor is calibration-surface error and
 partial-volume bias (§5.5), and it is the only term worth attacking. Concretely: a denoising
 improvement of 2× buys 0.1 HU and changes nothing, while removing the −10.5 % composition bias of
-§5.5 would move the floor by more than the entire noise budget.
+§5.5 would move the floor by more than the entire noise budget. This also settles the dose question
+from the other side: the low-dose study (`scratch/wlp_lowdose.jl`) shows the scan can be run at
+$\div 4.25$ the shipped mA — $\sigma_{70}$ from 9.7 to 19.8 HU, a conventional-CT noise level — for
+about one percentage point of $R^2$, because the term it inflates is already 13× below the binding
+one.
 
-**Step 6b — the same margin on physiological compositions.** Steps 2–4 are anchored on the
-spanning-set RMSE, measured over the whole triangle. The levers $|p_l| = 111.7$ and $|p_p| = 270.6$
-HU are endpoint constants, not statistics, so re-anchoring on the physiological set moves the whole
-margin with the RMSE and with nothing else:
+**Step 6b — the same margin on the whole-triangle stress test.** Steps 2–4 are anchored on the
+physiological RMSE. The levers $|p_l| = 111.69$ and $|p_p| = 270.58$ HU are endpoint constants, not
+statistics, so re-anchoring on the spanning set moves the whole margin with the RMSE and with
+nothing else:
 
-| quantity | spanning set | physiological set |
+| quantity | **physiological set** (Steps 2–6) | spanning set |
 |---|---|---|
-| $\operatorname{RMSE}(f_l)$, delivered | 0.0236 | 0.0239 |
-| $\operatorname{RMSE}(f_p)$, delivered | 0.0068 | 0.0053 |
-| $\delta_{\mathrm{HU}}^{(l)}$, eq. (24) | 2.64 HU | 2.67 HU |
-| $\delta_{\mathrm{HU}}^{(p)}$, eq. (25) | 1.84 HU | 1.43 HU |
-| $S_l$ / $S_p$, eq. (26) | 1.90 / 2.72 | 1.87 / 3.50 |
-| $S_{\min}$, eq. (27) | 1.56 | 1.65 |
-| total-error floor $5/S_{\min}$, eq. (33) | 3.2 HU | 3.0 HU |
-| $n$ per group at $k = 1.96$, eq. (28) | 4 | 3 |
+| $\operatorname{RMSE}(f_l)$, delivered | **0.023923** | 0.023616 |
+| $\operatorname{RMSE}(f_p)$, delivered | **0.005285** | 0.006795 |
+| $\delta_{\mathrm{HU}}^{(l)}$, eq. (24) | **2.67 HU** | 2.64 HU |
+| $\delta_{\mathrm{HU}}^{(p)}$, eq. (25) | **1.43 HU** | 1.84 HU |
+| $S_l$ / $S_p$, eq. (26) | **1.87 / 3.50** | 1.90 / 2.72 |
+| $S_{\min}$, eq. (27) | **1.65** | 1.56 |
+| total-error floor $5/S_{\min}$, eq. (33) | **3.03 HU** | 3.22 HU |
+| $n$ per group at $k = 1.96$, eq. (28) | **3** | 4 |
 
-Both columns propagate the measured RMSE without intermediate rounding, which is why they differ
-slightly from (24)–(28) as printed above: those were computed from inputs already rounded to 0.024
-and 0.007, giving $S_{\min} = 1.5$ where the unrounded spanning value is 1.56.
+Both columns propagate the measured RMSE without intermediate rounding.
 
 **The physiological advantage is entirely in the protein channel.** On $f_l$ the two sets are a
-dead heat — 0.0239 vs 0.0236, so $\delta_{\mathrm{HU}}^{(l)}$ is 2.67 HU physiological against
+dead heat — 0.023923 vs 0.023616, so $\delta_{\mathrm{HU}}^{(l)}$ is 2.67 HU physiological against
 2.64 HU spanning, i.e. marginally *worse*. The whole of the improvement in $S_{\min}$ comes from
-$\operatorname{RMSE}(f_p)$, 0.0053 vs 0.0068, which is 22 % lower and rides the 2.4× longer protein
-lever. This is worth naming because it is not what an earlier revision of this section said: written
-against the previous composition generator, it attributed the better physiological margin to the
-delivered estimator being "slightly more accurate inside the adipose band" in general. It is not
+$\operatorname{RMSE}(f_p)$, 0.005285 vs 0.006795, which is 22 % lower and rides the 2.4× longer
+protein lever. This is worth naming because it is not what an earlier revision of this section said:
+written against the previous composition generator, it attributed the better physiological margin to
+the delivered estimator being "slightly more accurate inside the adipose band" in general. It is not
 more accurate on lipid; it is more accurate on protein, whose physiological range is narrow.
 
-**$S_{\min} = 1.65$ is the margin to quote for pericoronary fat**; $S_{\min} = 1.56$ is its
-whole-triangle stress-test counterpart. The improvement is small and does not change the
-conclusion: $n \ge 3$ rather than 4 ROIs per group, still a cohort comparison and still not a
-single-patient call. Neither column re-opens
-Step 6's verdict — the noise floor of 0.24 HU is set by $\sigma_{f_l}$, $\sigma_{f_p}$ and
-$n_{\text{eff}}$, none of which depend on the composition distribution, so systematic accuracy
-remains the binding term either way.
+**$S_{\min} = 1.65$ is the margin for pericoronary fat**; $S_{\min} = 1.56$ is its whole-triangle
+stress-test counterpart. The difference is small and does not change the conclusion: $n \ge 3$
+rather than 4 ROIs per group, still a cohort comparison and still not a single-patient call. Neither
+column re-opens Step 6's verdict — the noise floor of 0.24 HU is set by $\sigma_{f_l}$,
+$\sigma_{f_p}$ and $n_{\text{eff}}$, none of which depend on the composition distribution, so
+systematic accuracy remains the binding term either way.
 
 **Why the round-trip HU residual is the wrong metric.** Mapping each ROI's delivered decode back to
 HU and comparing against the truth-composition HU gives a much flattering-looking number — at
