@@ -266,43 +266,83 @@ whole design of §6.
 $f_p \in [0, 0.30]$, $f_w = 1 - f_l - f_p$ floored at 0.02. This is the generator behind **both** the
 52 calibration cores **and** the 129-ROI spanning test set. Fitting the surface over the whole
 triangle is deliberate: a calibration must interpolate, never extrapolate, wherever the decode is
-later asked to run. Realised ranges on the spanning test set: $f_w \in [0.020, 0.833]$,
+later asked to run. Realised ranges on the spanning test set: $f_w \in [0.020, 0.834]$,
 $f_l \in [0.052, 0.909]$, $f_p \in [0.000, 0.298]$.
 
-**Physiological (`draw_wlp`)** — a smoothed-bootstrap KDE over the 59-point Woodard-1986 adipose
-table (inlined in the notebook as `ADIPOSE_CSV`), keeping rows with lipid ≥ 50 % in states
-{healthy, obese, reduced, comparison, unspecified}. Let $L$ be the kept lipid mass-percents and
-$(s_l, s_p)$ the lipid/protein split of the "protein" rows. For each draw:
+**Physiological (`draw_wlp`)** — a smoothed bootstrap over the Woodard-1986 adipose table (inlined
+in the notebook as `ADIPOSE_CSV`), keeping rows with lipid ≥ 50 % in states {healthy, obese,
+reduced, comparison, unspecified}.
+
+**The table is completed before it is fitted.** Woodard Fig. 1 tabulates lipid plus *one* other
+component per row, so no single row fixes $(w, l, p)$. Closure does, with ash $a$ dropped
+(0.05–0.95 mass %, no basis material to carry it) and the remaining triple renormalised:
 
 $$
-l = \operatorname{clamp}\!\big(L[\text{rand}] + b_L\,\mathcal N(0,1),\ 50,\ 99\big),
-\quad b_L = \operatorname{std}(L)\,|L|^{-1/5}\ (\text{Scott});
+\text{row gives } (l, w) \;\Rightarrow\; p = 100 - l - w - a ,
+\qquad
+\text{row gives } (l, p) \;\Rightarrow\; w = 100 - l - p - a .
+$$
+
+Checked against the four studies that report both: closure − direct $= +1.00, +0.55, -0.64,
+-2.81$ mass % — unbiased, scatter ≈ 1.6 pp. Accounting: **59 rows → 56 kept → 48 groups → 43
+completable studies**, 18 of which print protein directly and 25 of which are recovered by closure.
+
+Fitting *studies* rather than *rows* is what the closure buys, and it moves the fit two ways.
+**Selection** — the protein share $q = p/(100-l)$ is now fitted on all 43 studies instead of only
+the 18 that print protein, which are systematically low ($q = 0.129 \pm 0.099$ direct vs
+$0.206 \pm 0.166$ by closure), so the row-level fit was discarding 25 of 43 studies *and* biasing
+the survivors. **Weighting** — rows repeating one component inside a study are averaged first and
+the lipid KDE is built per study, so Woodard 1986 at lipid 70.0 counts once rather than three
+times, and Forbes 1953/1956, Pawan & Clode 1960 and Baker 1969 once rather than two or three times.
+
+For each draw, with $L$ the 40 distinct study lipid mass-percents:
+
+$$
+l = L[\text{rand}] + b_L\,\mathcal N(0,1)
+\quad\textbf{redrawn until } 50 \le l \le 99 ,
+\qquad b_L = \operatorname{std}(L)\,|L|^{-1/5} = 4.69\ (\text{Scott});
 $$
 $$
-q = \operatorname{logistic}\!\big(\mu_z + \sigma_z\,\mathcal N(0,1)\big),
-\quad z = \operatorname{logit}\!\frac{s_p}{100 - s_l};
-\qquad p = q\,(100 - l),\quad w = 100 - l - p ,
+p = (100 - l)\,\operatorname{logistic}\!\big(\mu_z + \sigma_z\,\mathcal N(0,1)\big),
+\quad z = \operatorname{logit}\frac{p}{100 - l},\ \ \mu_z = -1.85,\ \sigma_z = 0.98;
+\qquad w = 100 - l - p ,
 $$
 
 then mass→volume by $f_v \propto (\text{mass}_v/\rho_v)$, normalised. The logit keeps $f_p > 0$; the
-KDE reproduces the physiological $f_w\!\leftrightarrow\!f_l$ anticorrelation from closure. Over
-20 000 draws the envelope is
+KDE reproduces the physiological $f_w\!\leftrightarrow\!f_l$ anticorrelation from closure.
+
+**Rejection, not clamping.** The lipid latent is redrawn until it lands in $[50, 99]$, which gives
+the KDE *truncated and renormalised* to that interval. Clamping is not truncation: it maps the
+out-of-range tail onto the two endpoints instead of removing it, piling 1.6 % of the mass onto
+$l = 50$ and $l = 99$ — visible downstream as a spike at $f_l \approx 0.52$. The generator-check
+figure verifies the sampled histogram against this truncated-renormalised law by quadrature over
+the two latents $(l, z)$, so a departure there is a sampling bug rather than a smoothing artifact.
+
+![`draw_wlp` generator check: 4000 draws against the 43 closure-completed studies (left, in the
+composition triangle) and each marginal against the exact generative density, obtained by quadrature
+over the generator's two latents on a 900×900 grid rather than fitted to the sample (right). The
+lipid marginal carries no atoms at 0.52 or 0.92, which is what changed when the clamp became a
+rejection.](assets/fig_kde_generator_check.png)
+
+Over 20 000 draws the envelope is
 
 | fraction | mean | sd | 2.5 % | 97.5 % |
 |---|---|---|---|---|
-| $f_w$ | 0.2190 | 0.0902 | 0.0639 | 0.4158 |
-| $f_l$ | 0.7539 | 0.0963 | 0.5472 | 0.9240 |
-| $f_p$ | 0.0271 | 0.0249 | 0.0026 | 0.0956 |
+| $f_w$ | 0.2046 | 0.0895 | 0.0537 | 0.3968 |
+| $f_l$ | 0.7633 | 0.0967 | 0.5650 | 0.9322 |
+| $f_p$ | 0.0321 | 0.0304 | 0.0026 | 0.1166 |
 
-— a band far narrower than the triangle the spanning set covers. Only **23 of the 129** spanning
+— a band far narrower than the triangle the spanning set covers. Only **26 of the 129** spanning
 test ROIs fall inside this marginal 95 % box, which is why the physiological accuracy is **measured
 on its own set** rather than read off a subset of the spanning one: a subset that small would carry
-no statistics.
+no statistics. The count is an upper bound in any case, since the box is the *marginal* per-fraction
+95 % region, a superset of the joint one.
 
-![The data `draw_wlp` fits: Woodard & White 1986 Fig. 1 as inlined in `ADIPOSE_CSV` — 59 points from
-7 studies, water / protein / ash mass-percent against lipid mass-percent, filled circles tabulated
-and crosses digitized from the figure. The dashed line is the lipid ≥ 50 % cut. The visible
-water-versus-lipid anticorrelation is closure, and it is what the KDE
+![The **raw** table behind the generator: Woodard & White 1986 Fig. 1 as inlined in `ADIPOSE_CSV` —
+59 rows drawn from 10 sources, water / protein / ash mass-percent against lipid mass-percent, filled
+circles tabulated and crosses digitized from the figure. The dashed line is the lipid ≥ 50 % cut.
+`draw_wlp` does not fit these rows; it fits the 43 studies the closure above completes out of them.
+The visible water-versus-lipid anticorrelation is that closure, and it is what the KDE
 reproduces.](assets/fig1_adipose_composition.png)
 
 **The physiological test set mirrors the spanning test set exactly** — same phantom, same insert
@@ -339,8 +379,8 @@ exactly what inflates them.)
 | physiological test — sector | `draw_wlp` | 60260709–60260712 | 601,602,605,606 | 4 × 16 | 64 |
 | **physiological test total** | | | | | **129** |
 
-Realised ranges on the physiological test set: $f_w \in [0.009, 0.453]$, $f_l \in [0.525, 0.989]$,
-$f_p \in [0.001, 0.146]$.
+Realised ranges on the physiological test set: $f_w \in [0.034, 0.425]$, $f_l \in [0.533, 0.965]$,
+$f_p \in [0.001, 0.132]$.
 
 ---
 
@@ -707,12 +747,17 @@ deviation $s_f$ that produced it, because $\text{CCC} = 1/(1 + \tfrac12(\sigma_e
 with spread: the spanning CCC is an upper bound on what any narrower distribution can score at the
 same accuracy. This is the result the rest of the document exists to support:
 
-![Recovered versus true volume fractions for the delivered estimator, over the 129 held-out
-**spanning** ROIs (65 circular, blue; 64 sector, orange). Error bars are the standard error of the ROI mean from the
-raw decode with n_eff = N/2.1 for the ρ = 0.79 inter-energy correlation — not the standard deviation
-of the TV'd map, which TV shrinks without making the mean any more certain. The sector set, whose
-boundary geometry never entered the calibration, lies on the same line as the circular
-set.](assets/fig5_scatter.png)
+![Recovered versus true volume fractions for the delivered estimator, both held-out sets: **top row
+physiological** (`draw_wlp`, the deployment headline), **bottom row spanning** (`diverse_comps`, the
+stress test), 129 ROIs each (65 circular, blue; 64 sector, orange) on identical geometry through an
+identical estimator — only the composition distribution differs, plus an independent noise draw.
+Each panel is annotated RMSE-first, with the true-value spread $s_f$ printed beside its CCC:
+**compare RMSE between the rows, never CCC**, since CCC rises with $s_f$ by the identity above.
+Error bars are the standard error of the ROI mean from the raw decode with n_eff = N/2.1 for the
+ρ = 0.79 inter-energy correlation — not the standard deviation of the TV'd map, which TV shrinks
+without making the mean any more certain. The sector set, whose boundary geometry never entered the
+calibration, lies on the same line as the circular set in both
+rows.](assets/fig5_scatter.png)
 
 Point accuracy is the per-voxel decode averaged over each eroded core; agreement is Lin's
 concordance correlation coefficient (CCC), which penalises both scatter and any departure from the
@@ -728,9 +773,9 @@ eroded core):
 
 | fraction | RMSE | CCC | true-value sd $s_f$ | slope | $R^2$ | true range |
 |---|---|---|---|---|---|---|
-| $f_w$ | **0.0249** | 0.969 | 0.096 | 1.044 | 0.933 | $[0.009, 0.453]$ |
-| $f_l$ | **0.0208** | 0.982 | 0.106 | 1.035 | 0.962 | $[0.525, 0.989]$ |
-| $f_p$ | **0.0052** | 0.978 | 0.025 | 0.959 | 0.956 | $[0.001, 0.146]$ |
+| $f_w$ | **0.0253** | 0.964 | 0.090 | 1.040 | 0.921 | $[0.034, 0.425]$ |
+| $f_l$ | **0.0212** | 0.978 | 0.099 | 1.031 | 0.954 | $[0.533, 0.965]$ |
+| $f_p$ | **0.0052** | 0.984 | 0.029 | 0.986 | 0.968 | $[0.001, 0.132]$ |
 
 **Spanning set — the stress test** (129 ROIs, same estimator, same geometry, uniform compositions):
 
@@ -740,54 +785,73 @@ eroded core):
 | $f_l$ | **0.0189** | 0.997 | 0.241 | 1.014 | 0.994 | $[0.052, 0.909]$ |
 | $f_p$ | **0.0050** | 0.998 | 0.089 | 0.995 | 0.997 | $[0.000, 0.298]$ |
 
-The physiological RMSE **exceeds** the spanning RMSE on all three fractions — by 7 % ($f_w$), 10 %
+The physiological RMSE **exceeds** the spanning RMSE on all three fractions — by 9 % ($f_w$), 12 %
 ($f_l$) and 4 % ($f_p$). Under this raw decode the whole-triangle stress test is therefore *not* the
 conservative case: the surface is measurably less accurate inside the adipose band than averaged
 over the triangle, and the physiological column is the one that governs deployment. The gap is small
-in absolute terms — no fraction differs by more than 0.002 between the sets — but it runs the wrong
-way, so it is stated rather than assumed away. (Under the *delivered* estimator the ordering
-reverses; see below.) All six CCCs clear the pre-registered $\text{CCC} > 0.9$ target, and slopes
-sit within 1.5 % of unity on the spanning set and 4.5 % on the physiological one, so there is no
-systematic gain error in either regime. $f_p$ has the smallest RMSE on both sets only because its
-true range is narrow; relative to its range it is the hardest fraction, exactly as the sliver of §3
-predicts — and the physiological set makes that concrete, since an RMSE of 0.005 against an $s_f$ of
-0.025 is a fifth of the entire between-ROI spread. The CCC columns are **not** comparable across the
-two tables: the spanning set's wider $s_f$ inflates it by construction (§4); that is what the RMSE
-columns are for.
+in absolute terms — no fraction differs by more than 0.0023 between the sets — but it runs the wrong
+way, so it is stated rather than assumed away. All six CCCs clear the pre-registered
+$\text{CCC} > 0.9$ target, and slopes sit within 1.4 % of unity on the spanning set and 4.0 % on the
+physiological one, so there is no systematic gain error in either regime. $f_p$ has the smallest
+RMSE on both sets only because its true range is narrow; relative to its range it is the hardest
+fraction, exactly as the sliver of §3 predicts — and the physiological set makes that concrete,
+since an RMSE of 0.0052 against an $s_f$ of 0.029 is 18 % of the entire between-ROI spread. The CCC
+columns are **not** comparable across the two tables: the spanning set's wider $s_f$ inflates it by
+construction (§4); that is what the RMSE columns are for. Quantitatively — evaluating the §4
+identity at the *physiological* spread with the *spanning* set's own delivered RMSE gives
+$\text{CCC} = 2(0.099)^2 / (2(0.099)^2 + (0.0236)^2) = 0.972$, which is exactly where the measured
+physiological delivered CCC sits. The whole gap from 0.995 to 0.972 is spread, not accuracy.
 
-**A caveat on the two $f_w$ rows — an open inconsistency in the notebook's raw scorer.** The raw
-$f_w$ above is the decode's own third channel: `decode` normalises $(f_w, f_l, f_p)$ to sum to 1 at
-every voxel, and the core mean is taken on that channel. The notebook's `score_rois` instead
-rebuilds $f_w$ as $\max(1 - f_l - f_p,\ 0)$ *before* averaging, which is a one-sided clamp on the
-16.3 % of spanning core voxels (5661 / 34 696) and 18.8 % of physiological ones whose noisy decode
-puts $f_w$ below zero. Clamping ahead of an average is exactly the Jensen bias §5.3 refuses: it
-lifts the low-$f_w$ end, moving the raw $f_w$ row to RMSE 0.0411 / CCC 0.985 / slope 0.903 /
-intercept $+0.058$ on the spanning set and RMSE 0.0306 / CCC 0.944 / slope 0.853 on the
-physiological one. $f_l$ and $f_p$ are untouched by it, which is why only $f_w$ moves. The unclamped
-rows tabulated above are the ones consistent with §5.3's stated policy and with the previously
-published spanning row, which they reproduce to its full printed precision; the clamp inside
-`score_rois` pre-dates this restructure and is an open defect in the *scorer*, not a result. It does
-not reach the delivered estimator, whose simplex projection is deliberate and applied once, and
-whose spanning numbers reproduce `wlp_model_70_150.toml` to ten digits.
+**How $f_w$ is computed — previously an open defect, now closed.** $f_w$ is closure,
+$f_w = 1 - f_l - f_p$, and it is never one-sided-clamped. A per-voxel $\max(1 - f_l - f_p,\ 0)$
+applied *ahead* of the ROI mean is exactly the Jensen bias §5.3 refuses: on the raw decode
+($\lambda = 0$), where 16.3 % of spanning core voxels (5661 / 34 696) decode to $f_w < 0$, it lifts
+the low-$f_w$ end and drags the raw $f_w$ slope from 1.009 to 0.903. $f_l$ and $f_p$ are untouched
+by it, which is why only $f_w$ ever moved. An earlier revision of this section tabulated the
+unclamped rows while the notebook's `score_rois` still clamped, and flagged the gap as a defect in
+the scorer; the clamp has since been removed, and the closure is now written **once** as
+`fw_closure` and shared by its three consumers — the delivered map (`deliver`), the scorer
+(`score_rois`) and the shipped product (`wlp_apply`) — so the tables, fig 5 and the product can no
+longer disagree about $f_w$.
+
+On the *delivered* path the clamp was never doing physics. After the `:once` simplex projection
+$f_l, f_p \ge 0$ and $f_l + f_p \le 1$ hold by construction, so $1 - f_l - f_p \ge 0$ in exact
+arithmetic. In floating point the renormalisation $(a, b) \mapsto (a/s,\ b/s)$ at $s > 1$ can leave
+$a/s + b/s$ above 1 by one unit in the last place — over $2\times10^6$ random $(a,b)$ with
+$a + b > 1$ this happens on 11.15 % of them, with a most-negative residual of
+$-2.220446 \times 10^{-16}$, i.e. exactly $\varepsilon_{\text{mach}}$. On the delivered map itself
+it reaches 2735 of the 87 243 gated voxels (3.1 %), most negative
+$-1.7 \times 10^{-16}$: round-off, not a negative fraction. That one-ulp difference is the whole
+content of the clamp on the delivered map, and it is what made `deliver` and `wlp_apply` disagree
+until the shared definition landed. The *"`wlp_apply` must reproduce the delivered map"* invariant
+in the notebook is what caught it — an exact `isequal` check on a quantity two code paths compute
+separately is worth more than its cost precisely because it fires on differences this small.
 
 Both tables score the **raw per-voxel decode pooled over each eroded core**. The *delivered*
 estimator — the same decode after the σ_f-weighted Huber-TV and simplex projection of (17)–(18) —
-gives up a little of that on the spanning set (RMSE 0.0275 / 0.0236 / 0.0068, CCC 0.994 / 0.995 /
-0.997 at $s_f$ = 0.246 / 0.241 / 0.089) but *improves* on the physiological set (RMSE 0.0240 /
-0.0233 / 0.0054, CCC 0.971 / 0.977 / 0.975 at $s_f$ = 0.096 / 0.106 / 0.025) — 13 %, 2 % and 20 %
-below its **own spanning** RMSE. That is a cross-*set* comparison, and it is the only sense in which
-the delivered estimator "improves" here. Against the raw decode on the *same* physiological ROIs it
-is 3 % better on $f_w$ but 12 % and 4 % **worse** on $f_l$ and $f_p$; on the spanning set it is worse
-on all three. The §5.3 Jensen effect is paid on both sets: any one-sided projection buys a feasible
-picture with a little ROI accuracy. What the cross-set numbers show is only that the delivered
-absolute error is smaller where the compositions are near-lipid and mutually similar, so TV smooths
-without crossing a composition edge — not that the projection buys accuracy back. Both estimators
-are reported because they answer different questions — the tables are how
+costs ROI accuracy on the spanning set (RMSE 0.0275 / 0.0236 / 0.0068, CCC 0.994 / 0.995 / 0.997 at
+$s_f$ = 0.246 / 0.241 / 0.089) and on the physiological set (RMSE 0.0249 / 0.0239 / 0.0053, CCC
+0.964 / 0.972 / 0.983 at $s_f$ = 0.090 / 0.099 / 0.029). Against the raw decode on the *same* ROIs
+it is 2 % better on $f_w$ but 13 % and 2 % **worse** on $f_l$ and $f_p$ on the physiological set,
+and worse on all three (+18 %, +25 %, +36 %) on the spanning set. The §5.3 Jensen effect is paid on
+both: any one-sided projection buys a feasible picture with a little ROI accuracy.
+
+Comparing the two sets *through the delivered estimator*, the physiological RMSE is 10 % below the
+spanning one on $f_w$ and 22 % below on $f_p$, but 1 % **above** it on $f_l$. That near-tie on $f_l$
+is worth stating plainly, because an earlier revision of this section — written against the previous
+composition generator — claimed a 2 % physiological advantage there and read it as evidence that TV
+smooths better inside the adipose band. It does not: on $f_l$ the two sets are the same to within
+1 %, and the genuine cross-set gain is on $f_p$, whose physiological range is narrow enough that TV
+has almost no composition edge to cross. Both estimators are reported because they answer different
+questions — the tables are how
 faithful the surface is, the figure is what ships.
 
-On the spanning set, pooled-ROI $f_l$ CCC equals the per-voxel $f_l$ CCC to three digits (0.997), confirming the pooling
-in §5.4 is not what carries the accuracy here — the surface itself is faithful; pooling is insurance
-for the map, and essential only for $f_p$.
+On the spanning set, pool-then-decode matches the raw per-voxel decode on $f_l$ to every digit
+printed — CCC 0.997 and RMSE 0.0189 either way — confirming the pooling in §5.4 is not what carries
+the accuracy here: the surface itself is faithful, and pooling is insurance for the map, essential
+only for $f_p$. (The comparison is against the *raw* decode, not the delivered one; the delivered
+$f_l$ sits at CCC 0.995 / RMSE 0.0236, and that difference is the TV cost quantified above, not a
+pooling effect.)
 
 A scatter plot hides *where* the error sits. Mapping it shows that it is almost entirely at
 boundaries: the interiors are near-white in both phantoms, and the error lights up along every rod
@@ -1037,34 +1101,42 @@ margin with the RMSE and with nothing else:
 
 | quantity | spanning set | physiological set |
 |---|---|---|
-| $\operatorname{RMSE}(f_l)$, delivered | 0.024 | 0.023 |
-| $\operatorname{RMSE}(f_p)$, delivered | 0.007 | 0.0054 |
-| $\delta_{\mathrm{HU}}^{(l)}$, eq. (24) | 2.7 HU | 2.6 HU |
-| $\delta_{\mathrm{HU}}^{(p)}$, eq. (25) | 1.9 HU | 1.5 HU |
-| $S_l$ / $S_p$, eq. (26) | 1.9 / 2.6 | 1.9 / 3.4 |
-| $S_{\min}$, eq. (27) | 1.5 | 1.7 |
-| total-error floor $5/S_{\min}$, eq. (33) | 3.3 HU | 3.0 HU |
+| $\operatorname{RMSE}(f_l)$, delivered | 0.0236 | 0.0239 |
+| $\operatorname{RMSE}(f_p)$, delivered | 0.0068 | 0.0053 |
+| $\delta_{\mathrm{HU}}^{(l)}$, eq. (24) | 2.64 HU | 2.67 HU |
+| $\delta_{\mathrm{HU}}^{(p)}$, eq. (25) | 1.84 HU | 1.43 HU |
+| $S_l$ / $S_p$, eq. (26) | 1.90 / 2.72 | 1.87 / 3.50 |
+| $S_{\min}$, eq. (27) | 1.56 | 1.65 |
+| total-error floor $5/S_{\min}$, eq. (33) | 3.2 HU | 3.0 HU |
 | $n$ per group at $k = 1.96$, eq. (28) | 4 | 3 |
 
-The spanning column reproduces (24)–(28) exactly as printed above, from inputs already rounded to
-0.024 and 0.007 (measured: 0.0236 and 0.0068). The physiological column propagates the measured
-0.0233 and 0.0054 without intermediate rounding, which is why $S_p = 3.4$ rather than the $5/1.5 =
-3.3$ a reader would get from the rounded $\delta$.
+Both columns propagate the measured RMSE without intermediate rounding, which is why they differ
+slightly from (24)–(28) as printed above: those were computed from inputs already rounded to 0.024
+and 0.007, giving $S_{\min} = 1.5$ where the unrounded spanning value is 1.56.
 
-**$S_{\min} = 1.7$ is the margin to quote for pericoronary fat**; $S_{\min} = 1.5$ is its
-whole-triangle stress-test counterpart. The physiological margin is the *better* of the two, because
-the delivered estimator is slightly more accurate inside the adipose band than averaged over the
-triangle (§6) — note that this is the delivered estimator's ordering, and the raw decode's runs the
-other way. The improvement is small and does not change the conclusion: $n \ge 3$ rather than 4 ROIs
-per group, still a cohort comparison and still not a single-patient call. Neither column re-opens
+**The physiological advantage is entirely in the protein channel.** On $f_l$ the two sets are a
+dead heat — 0.0239 vs 0.0236, so $\delta_{\mathrm{HU}}^{(l)}$ is 2.67 HU physiological against
+2.64 HU spanning, i.e. marginally *worse*. The whole of the improvement in $S_{\min}$ comes from
+$\operatorname{RMSE}(f_p)$, 0.0053 vs 0.0068, which is 22 % lower and rides the 2.4× longer protein
+lever. This is worth naming because it is not what an earlier revision of this section said: written
+against the previous composition generator, it attributed the better physiological margin to the
+delivered estimator being "slightly more accurate inside the adipose band" in general. It is not
+more accurate on lipid; it is more accurate on protein, whose physiological range is narrow.
+
+**$S_{\min} = 1.65$ is the margin to quote for pericoronary fat**; $S_{\min} = 1.56$ is its
+whole-triangle stress-test counterpart. The improvement is small and does not change the
+conclusion: $n \ge 3$ rather than 4 ROIs per group, still a cohort comparison and still not a
+single-patient call. Neither column re-opens
 Step 6's verdict — the noise floor of 0.24 HU is set by $\sigma_{f_l}$, $\sigma_{f_p}$ and
 $n_{\text{eff}}$, none of which depend on the composition distribution, so systematic accuracy
 remains the binding term either way.
 
-**Why the round-trip HU residual is the wrong metric.** Mapping each ROI's decode back to HU and
-comparing against the truth-composition HU gives a much flattering-looking number — mean 0.98 HU at
-70 keV and 0.68 HU at 150 keV, with 100 % of ROIs under 5 HU. That statistic is **not** the
-detection limit, because it lives in HU space: the triangle of (7) is a near-collinear sliver
+**Why the round-trip HU residual is the wrong metric.** Mapping each ROI's delivered decode back to
+HU and comparing against the truth-composition HU gives a much flattering-looking number — at
+150 keV, **100 % of ROIs under 5 HU on both sets**, mean 2.16 HU physiological and 1.61 HU spanning.
+Read naively that says the method already resolves the 5 HU margin outright, on every ROI. It does
+not. That statistic is **not** the detection limit, because it lives in HU space: the triangle of
+(7) is a near-collinear sliver
 ($\operatorname{cond} G = 16.9$), so a composition error along its degenerate direction changes the
 predicted HU almost not at all. It stays small even when $f_l$ is wrong. Detectability must be
 computed in the fraction domain and converted to HU at the end (Steps 1–3), not measured as an HU
@@ -1179,9 +1251,9 @@ prints no single diagnostic line:
 |---|---|---|
 | calibration | $n = 52$, $R^2(f_w\ \text{fit}) = 0.996$, $\rho = 0.79$ | summary cell, line 1 |
 | $\operatorname{cond}(G)$ | 16.9 | §8 conclusion cell |
-| physiological set | $n = 129$ (65 circular + 64 sector), true $f_l$ sd $0.106$ | summary cell, held-out paragraph |
+| physiological set | $n = 129$ (65 circular + 64 sector), true $f_l$ sd $0.099$ | summary cell, held-out paragraph |
 | spanning set | $n = 129$ (65 circular + 64 sector), true $f_l$ sd $0.241$ | summary cell, held-out paragraph |
-| spanning ROIs inside the physiological 95 % box | 23 / 129 | summary cell, held-out paragraph |
+| spanning ROIs inside the physiological 95 % box | 26 / 129 | summary cell, held-out paragraph |
 | delivered estimator | $\lambda = 12.12$, simplex `:once` | summary cell, held-out paragraph |
 | integrated-HU recovery | 111–118 % vs naive 94–107 % | §5.5 table, this document |
 
