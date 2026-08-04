@@ -1218,6 +1218,14 @@ transfers — endpoints from co-located rods, three surfaces from known mixtures
 scans, then decode + TV — but **none of the numbers do**. They must be re-measured per system, as in
 the sibling `calibration_comparison.md`.
 
+`docs/wlp_transfer_checklist.md` is the actionable form of that statement: every coefficient in the
+model TOML classified by the slot it enters (bias-carrying endpoints vs variance-only Σ terms vs the
+rod-fitted surface), and the two walls that make the 3-material case unlike the 2-material one —
+there is no protein anchor in a patient (theoretical muscle decodes to $f_l = -0.145$, outside the
+simplex), and the analytic $G^{-1}$ cannot replace the fitted surface, because it is exact on the
+pure anchors and $R^2 = -528$ on adipose. Short version: on a two-VMI real scanner run the
+2-material model; 3-material costs one phantom scan on the patient protocol.
+
 **Scope of ground truth.** All accuracy claims are *simulation-vs-simulation*: the truth is the
 composition painted into the phantom, recovered through a forward+inverse both written here. This
 validates the estimator's math and the recon's fidelity (§2.5); it does **not** validate against
