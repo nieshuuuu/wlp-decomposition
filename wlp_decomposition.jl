@@ -455,9 +455,16 @@ begin
             mask[i,j] && ((fl[i,j],fp[i,j])=smp(fl[i,j],fp[i,j])); end)
         ([mask[i,j] ? fl[i,j] : NaN for i in 1:nx,j in 1:ny],[mask[i,j] ? fp[i,j] : NaN for i in 1:nx,j in 1:ny])
     end
+    # f_w is CLOSURE, never a fourth fitted channel — and never one-sided-clamped: max(1-a-b,0) ahead
+    # of an ROI mean is the Jensen bias §5.3 refuses. One definition for all three consumers (deliver,
+    # score_rois, wlp_apply); they used to carry three copies and drifted, which the `wlp_apply must
+    # reproduce the delivered map` invariant caught. After a :once simplex projection the renormalised
+    # a/s + b/s can exceed 1 by one ulp, so this legitimately returns ~-2.2e-16 on those voxels; that
+    # is float round-off, not a negative fraction, and clamping it is not worth a second projection.
+    fw_closure(fl,fp) = map((a,b)-> isnan(a) ? NaN : 1-a-b, fl, fp)
     dpoly_lo(hl,hh)=[0.0,1.0,0.0,2hl,0.0,hh]; dpoly_hi(hl,hh)=[0.0,0.0,1.0,0.0,2hh,hl]
     label_centroid(m2,lab)=(idx=findall(==(UInt8(lab)),m2); (mean(getindex.(idx,1)),mean(getindex.(idx,2))))
-    md"`surf` (calibration) · `fit_sigma_quad` · `metrics` (RMSE, CCC + the true-value spread that produced it) · `ccc_at` · `tv_coupled` (σ\_f Huber-TV)"
+    md"`surf` (calibration) · `fit_sigma_quad` · `metrics` (RMSE, CCC + the true-value spread that produced it) · `ccc_at` · `tv_coupled` (σ\_f Huber-TV) · `fw_closure` (f\_w = 1−f\_l−f\_p, the single definition)"
 end
 
 # ╔═╡ aaaa0013-0000-4000-8000-000000000013
@@ -847,7 +854,7 @@ begin
         f0=fullfield(m_lo,m_hi); gate=.!isnan.(f0[2]); w=sigma_f_weight(m_lo,m_hi)
         lam = lambda === :model ? lambda_map(f0) : lambda
         fl_tv,fp_tv=tv_coupled(f0[2],f0[3],gate; lambda=lam,w=w,simplex=simplex)
-        fw_tv=map((a,b)-> isnan(a) ? NaN : max(1-a-b, 0.0), fl_tv, fp_tv)
+        fw_tv=fw_closure(fl_tv, fp_tv)
         rec=cat(fw_tv,fl_tv,fp_tv;dims=3); tru=fill(NaN,size(m2)...,3); recgt=fill(NaN,size(m2)...,3)
         for k in 1:length(comps); lab=ROD0-1+k
             idx=findall(==(UInt8(lab)),m2); isempty(idx)&&continue
@@ -911,10 +918,10 @@ begin
             lamr = lambda === :model ? lambda_map(s.P.f0) : lambda
             fl,fp = (lamr isa Number && lamr≤0) ? (s.P.f0[2],s.P.f0[3]) :
                     tv_coupled(s.P.f0[2],s.P.f0[3],s.P.gate; lambda=lamr,w=s.P.w,simplex=simplex)
-            # NO max(.,0) here: a one-sided projection ahead of the ROI mean below is exactly the
-            # Jensen bias §5.3 refuses. It is inert on the delivered path (simplex=:once already
-            # gives f_l+f_p≤1) but live at λ≤0, where it moved the raw f_w slope 1.009→0.903.
-            D=(map((a,b)-> isnan(a) ? NaN : 1-a-b, fl,fp), fl, fp)
+            # f_w by closure, never max(.,0): a one-sided projection ahead of the ROI mean below is
+            # exactly the Jensen bias §5.3 refuses. Inert to one ulp on the delivered path
+            # (simplex=:once) but live at λ≤0, where it moved the raw f_w slope 1.009→0.903.
+            D=(fw_closure(fl,fp), fl, fp)
             R=s.P.f0                                                  # RAW decode — f0[1] IS the f_w channel (decode normalises), never re-clamped
             for k in 1:s.nins
                 ci=s.cores[k]; isempty(ci)&&continue
@@ -1487,7 +1494,7 @@ begin
         gate = .!isnan.(fl); w = sigma_f_weight(vmi_low, vmi_high)
         lam = lambda === :model ? lambda_map((fw, fl, fp)) : lambda
         fl_tv, fp_tv = tv_coupled(fl, fp, gate; lambda=lam, w=w)
-        fw_tv = map((a, b) -> isnan(a) ? NaN : 1 - a - b, fl_tv, fp_tv)
+        fw_tv = fw_closure(fl_tv, fp_tv)
         (fw_tv, fl_tv, fp_tv)
     end
     let  # invariant: on the cached delivered-map slice, wlp_apply must reproduce the notebook's delivered map
