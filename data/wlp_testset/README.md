@@ -225,6 +225,51 @@ Note also that the clamp *lowers* the standard deviation within a region (0.16 v
 buys variance at the price of bias, which is why rung A's f_l looks respectable while its f_p is
 unusable.
 
+### Head to head — two methods x two calibration states (`pca_mmd_2x2.py`)
+
+Identical scoring, identical regions, raw decode with no denoising, error bars = each region's own
+standard deviation. "Hamid" is his 3-pass clamped barycentric solver on his triangles; "Shu" is the
+unclamped estimator — three poly2 surfaces in (HU70, HU150) when calibrated, the affine NIST inverse
+when not. Calibrated means the 52 disjoint calibration cores, nothing else changes.
+Figure: `assets/pcammd_2x2.png`.
+
+| | Hamid, no cal | Hamid, calibrated | Shu, no cal | Shu, calibrated |
+|---|---|---|---|---|
+| **f_w** R² | 0.220 | **0.853** | −3.950 | 0.840 |
+| slope | 0.64 | 0.79 | 1.17 | **1.05** |
+| RMSE | 0.080 | 0.035 | 0.201 | 0.036 |
+| sd within ROI | 0.164 | 0.196 | 0.294 | 0.272 |
+| **f_l** R² | 0.828 | **0.882** | −1.276 | 0.856 |
+| slope | 0.86 | 0.85 | 1.10 | **1.04** |
+| RMSE | 0.041 | 0.034 | 0.149 | 0.038 |
+| sd within ROI | 0.142 | 0.185 | 0.240 | 0.227 |
+| **f_p** R² | −2.215 | 0.913 | −2.260 | **0.966** |
+| slope | 1.36 | 0.84 | 0.86 | **0.99** |
+| RMSE | 0.052 | 0.009 | 0.052 | **0.005** |
+| sd within ROI | 0.037 | 0.022 | 0.057 | 0.049 |
+
+Three things this says, none of them what the earlier sections predicted:
+
+**Calibration dominates the estimator.** Both methods are unusable without it and good with it. The
+within-method gap (Hamid 0.22 → 0.85 on f_w) is far larger than the between-method gap at equal
+calibration (0.853 vs 0.840).
+
+**At equal calibration the two are tied on water and lipid** — Hamid is in fact marginally ahead on
+R² (0.853/0.882 vs 0.840/0.856), because his clamp buys variance reduction. The real separation is
+protein, where the unclamped estimator is clearly better (R² 0.966 vs 0.913, RMSE 0.005 vs 0.009).
+
+**The clamp trades slope for variance, and that trade shows up as bias.** Hamid's calibrated slopes
+are 0.79 / 0.85 / 0.84; the unclamped slopes are 1.05 / 1.04 / 0.99. His within-region standard
+deviations are correspondingly smaller (0.196 vs 0.272 on f_w). If the deliverable is a region mean
+that must be unbiased across a composition range, the slope matters more than the standard
+deviation; if it is a per-voxel map, the reverse. Both numbers are in the table because neither
+alone decides it.
+
+Note the sd column moves the *opposite* way to R² between the two no-calibration columns: Hamid's
+clamped decode has the smaller within-region spread in every fraction, and is still the more
+accurate one there. A tight standard deviation is not evidence of accuracy — it is what a
+constrained estimator produces whether or not it is right.
+
 ### The region standard deviations really are that large
 
 For the highest-water insert (`phys_circular_sim3` label 8, true f_w = 0.425, 1686 voxels), the
