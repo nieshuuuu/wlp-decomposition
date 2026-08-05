@@ -140,12 +140,73 @@ has to go somewhere, so it is absorbed as collagen — which is why recovered f_
 [0.018, 0.218] against a true range of [0.001, 0.132] and sits above the identity line everywhere.
 The f_p error map is uniformly positive for this reason.
 
-This is a library problem, not a solver problem. The collagen vertex (135.3, 166.8) HU and the lipid
-vertex (−112.0, −81.1) HU come from Hamid's PCCT rods; the physiological inserts here are fatty
-soft tissue whose true composition simply does not lie inside the triangle those vertices span.
-Refitting the three endpoints on the 52 calibration cores — the same solver, only the library
-changed — moves f_water RMSE 0.080 → 0.025 and f_protein 0.052 → 0.006. **That refit is a different
-experiment** and is not what the table above reports.
+The collagen vertex (135.3, 166.8) HU is the suspect: actual protein sits at (270.6, 290.1) HU, so
+the triangle is roughly half the size it needs to be in the protein direction and the data does not
+fit inside it. But **fixing the library alone does not fix the method** — see the ladder below.
+
+#### Why collagen and protein differ by a factor of two — they are not the same material
+
+Both numbers come from NIST; the tables do not disagree. What differs is what the label means.
+The paper computes its vertices from *the phantom rod compositions* ("the basis materials match the
+phantom rods exactly", §2.6) and describes the collagen basis as **muscle-like** (§3.1) — it is a
+hydrated tissue surrogate, not dry collagen. The paper's own discussion flags this, proposing to
+substitute "alternative protein surrogates" in future work.
+
+Dry collagen would land almost exactly where this test set's protein does. In the Compton limit
+HU ≈ 1000·(ρ_e/ρ_e,water − 1), and dry collagen at ρ = 1.34–1.43 g/cm³ gives +282 to +369 HU,
+bracketing the +290 used here for Woodard & White protein at ρ = 1.35 g/cm³. If the vertex were
+literally collagen, the two would agree to within a few percent.
+
+The vertex it actually uses corresponds to ρ_eff ≈ 1.22 g/cm³ — dry collagen diluted to about 59%
+by volume with water. Geometrically it sits **55.6% of the way along the water → protein ray, only
+4.1° off that ray**: right direction, a little over half the length. So the fraction it reports
+against that short vertex over-reads true protein by 1/0.556 ≈ 1.8×. Multiplying the recovered
+f_collagen by 0.556 — no refit, purely the vertex-length ratio — moves f_p from RMSE 0.052 / R²
+−2.22 to RMSE 0.017 / R² 0.67. The least-squares best scale on this data is 0.450, and the gap
+between 0.450 and 0.556 is the 4.1° of direction error plus the clamping.
+
+### What is actually buying the accuracy — `pca_mmd_compare.py`
+
+Five configurations, each changing exactly one thing. R² against the identity line; R² < 0 means the
+constant predictor beats the method. Figure: `assets/pcammd_ladder.png`.
+
+| rung | endpoints | solver | f_w | f_l | f_p |
+|---|---|---|---|---|---|
+| A | Hamid's library | clamped (his) | 0.22 | 0.83 | −2.22 |
+| B | theoretical (NIST) | clamped (his) | 0.04 | 0.56 | 0.29 |
+| C | theoretical (NIST) | affine, no clamp | **−3.95** | **−1.28** | **−2.26** |
+| C+ | theoretical + 2-number HU offset | affine, no clamp | 0.57 | 0.79 | 0.63 |
+| D | fitted on 52 cal cores (6 numbers) | affine, no clamp | 0.84 | 0.85 | 0.96 |
+
+**Rung C is the honest calibration-free comparison, and it is worse than Hamid's.** Theoretical NIST
+endpoints with a plain affine inverse — nothing fitted on this data — lose to the verbatim notebook
+on every fraction. The reason is that the reconstruction sits −3.05 / +1.13 HU off linear-mix theory
+at 70 / 150 keV, and with cond(G) ≈ 14 that few-HU offset is amplified into a fraction bias of order
+0.2. Hamid's simplex projection *bounds* that damage: a clamped estimator cannot run away, it can
+only lose slope. An unclamped affine inverse has no such floor.
+
+**Two calibration numbers recover almost all of it.** Keeping the theoretical endpoints and
+subtracting a single global HU offset per energy — two numbers, not a per-material refit — takes
+f_w from −3.95 to 0.57 and f_p from −2.26 to 0.63. Six numbers (a full endpoint refit) reaches
+0.84 / 0.85 / 0.96.
+
+So the advantage is not the estimator. It is (i) a protein endpoint that is actually protein, and
+(ii) a calibration, which turns out to be cheap. Without calibration the clamped solver is the safer
+of the two; with even a two-number calibration the unclamped affine inverse overtakes it decisively.
+Note also that the clamp *lowers* the standard deviation within a region (0.16 vs 0.29 for f_w) — it
+buys variance at the price of bias, which is why rung A's f_l looks respectable while its f_p is
+unusable.
+
+### The region standard deviations really are that large
+
+For the highest-water insert (`phys_circular_sim3` label 8, true f_w = 0.425, 1686 voxels), the
+recovered f_w has a standard deviation of 0.24–0.30 depending on rung, with a 5th–95th percentile
+range of roughly 0 to 0.8. A single voxel carries almost no information about f_w. This is the
+per-voxel noise this data was built to expose — the same 0.23 quoted for f_lipid at the top of this
+file — not a bug in any decoder. Under the clamped solver the distribution is not even Gaussian: it
+is a spike at exactly zero (12.7% of voxels in rung A, 18.5% in rung B) plus a broad tail. See
+`assets/pcammd_roi_histogram.png`. Anything that reports a symmetric ±σ for this region is
+describing a distribution that does not exist.
 
 ### Reproduction details worth pinning
 
