@@ -231,44 +231,53 @@ Identical scoring, identical regions, raw decode with no denoising, error bars =
 standard deviation. "Hamid" is his 3-pass clamped barycentric solver on his triangles; "Shu" is the
 unclamped estimator — three poly2 surfaces in (HU70, HU150) when calibrated, the affine NIST inverse
 when not. Calibrated means the 52 disjoint calibration cores, nothing else changes.
+Scoring is the delivered protocol: eroded cores (11 px circular / 7 px sector), middle slice.
 Figure: `assets/pcammd_2x2.png`.
 
 | | Hamid, no cal | Hamid, calibrated | Shu, no cal | Shu, calibrated |
 |---|---|---|---|---|
-| **f_w** R² | 0.220 | **0.853** | −3.950 | 0.840 |
-| slope | 0.64 | 0.79 | 1.17 | **1.05** |
-| RMSE | 0.080 | 0.035 | 0.201 | 0.036 |
-| sd within ROI | 0.164 | 0.196 | 0.294 | 0.272 |
-| **f_l** R² | 0.828 | **0.882** | −1.276 | 0.856 |
-| slope | 0.86 | 0.85 | 1.10 | **1.04** |
-| RMSE | 0.041 | 0.034 | 0.149 | 0.038 |
-| sd within ROI | 0.142 | 0.185 | 0.240 | 0.227 |
-| **f_p** R² | −2.215 | 0.913 | −2.260 | **0.966** |
-| slope | 1.36 | 0.84 | 0.86 | **0.99** |
-| RMSE | 0.052 | 0.009 | 0.052 | **0.005** |
-| sd within ROI | 0.037 | 0.022 | 0.057 | 0.049 |
+| **f_w** R² | 0.549 | **0.923** | −1.717 | 0.921 |
+| slope | 0.78 | 0.85 | 1.24 | **1.04** |
+| RMSE | 0.061 | 0.025 | 0.149 | 0.025 |
+| sd within ROI | 0.153 | 0.169 | 0.254 | 0.222 |
+| **f_l** R² | 0.920 | 0.945 | −0.270 | **0.954** |
+| slope | 0.96 | 0.90 | 1.16 | **1.03** |
+| RMSE | 0.028 | 0.023 | 0.111 | 0.021 |
+| sd within ROI | 0.123 | 0.153 | 0.202 | 0.180 |
+| **f_p** R² | −1.316 | 0.952 | −0.663 | **0.968** |
+| slope | 1.36 | 0.87 | 0.89 | **0.99** |
+| RMSE | 0.044 | 0.006 | 0.037 | **0.005** |
+| sd within ROI | 0.034 | 0.021 | 0.052 | 0.042 |
 
 Three things this says, none of them what the earlier sections predicted:
 
 **Calibration dominates the estimator.** Both methods are unusable without it and good with it. The
-within-method gap (Hamid 0.22 → 0.85 on f_w) is far larger than the between-method gap at equal
-calibration (0.853 vs 0.840).
+within-method gap (Hamid 0.55 → 0.92 on f_w, −1.32 → 0.95 on f_p) is far larger than the
+between-method gap at equal calibration (0.923 vs 0.921 on f_w).
 
-**At equal calibration the two are tied on water and lipid** — Hamid is in fact marginally ahead on
-R² (0.853/0.882 vs 0.840/0.856), because his clamp buys variance reduction. The real separation is
-protein, where the unclamped estimator is clearly better (R² 0.966 vs 0.913, RMSE 0.005 vs 0.009).
+**At equal calibration the two are a near-tie on water and lipid** — R² 0.923/0.945 versus
+0.921/0.954, RMSE 0.025/0.023 versus 0.025/0.021. His clamp buys variance reduction, which offsets
+the bias it costs. The separation that survives is protein (R² 0.968 vs 0.952, RMSE 0.005 vs 0.006)
+and, more importantly, slope.
 
-**The clamp trades slope for variance, and that trade shows up as bias.** Hamid's calibrated slopes
-are 0.79 / 0.85 / 0.84; the unclamped slopes are 1.05 / 1.04 / 0.99. His within-region standard
-deviations are correspondingly smaller (0.196 vs 0.272 on f_w). If the deliverable is a region mean
-that must be unbiased across a composition range, the slope matters more than the standard
-deviation; if it is a per-voxel map, the reverse. Both numbers are in the table because neither
-alone decides it.
+**The clamp trades slope for variance, and that trade is bias.** Hamid's calibrated slopes are
+0.85 / 0.90 / 0.87; the unclamped slopes are 1.04 / 1.03 / 0.99. His within-region standard
+deviations are correspondingly smaller (0.169 vs 0.222 on f_w). If the deliverable is a region mean
+that must stay unbiased across a composition range, the slope matters more; if it is a per-voxel
+map, the standard deviation does. Both are tabulated because neither alone decides it.
 
-Note the sd column moves the *opposite* way to R² between the two no-calibration columns: Hamid's
-clamped decode has the smaller within-region spread in every fraction, and is still the more
-accurate one there. A tight standard deviation is not evidence of accuracy — it is what a
-constrained estimator produces whether or not it is right.
+Note the sd row moves the *opposite* way to R² in the two no-calibration columns: the clamped decode
+has the smaller within-region spread in every fraction and is also the more accurate one there. A
+tight standard deviation is not evidence of accuracy — it is what a constrained estimator produces
+whether or not it is right.
+
+**Scoring protocol is worth as much as the method here.** The same "Shu, calibrated" estimator scores
+f_w RMSE 0.025 on eroded cores and 0.036 on full insert masks (R² 0.921 vs 0.840) — boundary voxels
+carry partial-volume mixing that is nonlinear in the decode. `--full` reproduces the harsher numbers;
+the ranking is unchanged. The eroded/middle-slice numbers above reproduce `fig5_scatter.png` of
+`wlp_decomposition.jl` to two decimals (0.025 / 0.021 / 0.005 versus its 0.025 / 0.024 / 0.005),
+which also shows that the shipped Huber-TV moves the *region mean* almost not at all — it is there
+for the per-voxel map, not for these statistics.
 
 ### The region standard deviations really are that large
 

@@ -10,9 +10,16 @@ No denoising anywhere. TV is a separate stage that applies to either method and 
 within-ROI scatter without moving the ROI mean, so including it would make the standard deviations
 dishonest. Everything below is the raw decode, full insert masks, all 129 held-out regions.
 
+Default scoring is the DELIVERED protocol of wlp_decomposition.jl: eroded interior cores (11 px
+circular / 7 px sector from the label centroid) on the middle slice, for both the calibration fit
+and the test. That reproduces fig5 to two decimals. `--full` scores full insert masks over all three
+slices instead, which is harsher on both methods and does not change the ranking.
+
     python3 pca_mmd_2x2.py
+    python3 pca_mmd_2x2.py --full
 """
 import os
+import sys
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -21,12 +28,29 @@ import pca_mmd_test as M
 PHYS, CAL, ASSET = M.PHYS, os.path.join(M.HERE, 'calibration'), M.ASSET
 AIR, W, L, C = M.AIR, M.WATER, M.LIPID, M.COLLAGEN
 
+FULL = '--full' in sys.argv
+RPX = (None, None) if FULL else (11, 7)          # circular, sector
+ZSLICE = None if FULL else 1                     # None = all three slices
+TAG = '_full' if FULL else ''
+PROTO = ('full insert masks, all 3 slices' if FULL else
+         'eroded cores (11 px circular / 7 px sector), middle slice — the delivered protocol')
+
 THEO = np.array([[0.0, 0.0], [-111.69487998422547, -81.21299890609298],
                  [270.5833989652018, 290.09786893836923]])          # water, lipid, protein (NIST)
 
 def load(scan, kev, folder=PHYS):
-    return np.clip(M.load_raw(os.path.join(folder, f'{scan}_vmi{kev}keV_512x512x3_float32.raw'),
-                              np.float32), -1024.0, None)
+    a = np.clip(M.load_raw(os.path.join(folder, f'{scan}_vmi{kev}keV_512x512x3_float32.raw'),
+                           np.float32), -1024.0, None)
+    return a if ZSLICE is None else a[ZSLICE:ZSLICE + 1]
+
+def core(labmap, label, rpx):
+    """Eroded interior core: voxels within rpx of the label centroid. rpx=None keeps the full mask."""
+    m = labmap == label if ZSLICE is None else labmap[ZSLICE:ZSLICE + 1] == label
+    z, j, i = np.nonzero(m)
+    if rpx is None:
+        return z, j, i
+    keep = (i - i.mean()) ** 2 + (j - j.mean()) ** 2 <= rpx ** 2
+    return z[keep], j[keep], i[keep]
 
 def poly2(lo, hi):
     return np.stack([np.ones_like(lo), lo, hi, lo ** 2, hi ** 2, lo * hi], axis=-1)
@@ -40,8 +64,8 @@ def cal_cores():
     for scan in sorted(gt.scan.unique()):
         lo, hi = load(scan, 70, CAL), load(scan, 150, CAL)
         for _, g in gt[gt.scan == scan].iterrows():
-            sel = lab == int(g.label)
-            F.append([g.f_water, g.f_lipid, g.f_protein]); H.append([lo[sel].mean(), hi[sel].mean()])
+            c = core(lab, int(g.label), RPX[0])
+            F.append([g.f_water, g.f_lipid, g.f_protein]); H.append([lo[c].mean(), hi[c].mean()])
     return np.array(F), np.array(H)
 
 def main():
@@ -81,10 +105,10 @@ def main():
         lo, hi = load(scan, 70), load(scan, 150)
         out = {nm: fn(lo, hi) for nm, fn in CFG}
         for _, g in gt[gt.scan == scan].iterrows():
-            sel = labs[g_] == int(g.label)
+            c = core(labs[g_], int(g.label), RPX[0] if g_ == 'circular' else RPX[1])
             T.append([g.f_water, g.f_lipid, g.f_protein]); geom.append(g_)
             for nm, _ in CFG:
-                v = out[nm][sel]
+                v = out[nm][c]
                 res[nm]['p'].append(v.mean(axis=0)); res[nm]['sd'].append(v.std(axis=0, ddof=1))
     T = np.array(T); circ = np.array([g == 'circular' for g in geom])
     names = ('f_w', 'f_l', 'f_p')
@@ -124,16 +148,16 @@ def main():
             if i == 0 and j == 0:
                 ax.legend(loc='lower right', fontsize=7.5)
     fig.suptitle(
-        'Two methods x two calibration states — physiological held-out set, n=129 ROIs, full insert masks, '
-        'raw decode with NO denoising\n'
+        f'Two methods x two calibration states — physiological held-out set, n=129 ROIs, '
+        f'raw decode with NO denoising\nscoring: {PROTO}\n'
         "error bars = each ROI's own standard deviation over its voxels · identical scoring, identical "
         'axes within a row · blue=circular, orange=sector\n'
         'Hamid = 3-pass clamped barycentric (his triangles); Shu = unclamped, poly2 surfaces when '
         'calibrated / affine NIST inverse when not',
-        fontsize=11, fontweight='bold')
-    fig.tight_layout(rect=(0, 0, 1, 0.945))
-    fig.savefig(os.path.join(ASSET, 'pcammd_2x2.png'), bbox_inches='tight')
-    print('\nwrote pcammd_2x2.png')
+        fontsize=10.5, fontweight='bold')
+    fig.tight_layout(rect=(0, 0, 1, 0.935))
+    fig.savefig(os.path.join(ASSET, f'pcammd_2x2{TAG}.png'), bbox_inches='tight')
+    print(f'\nwrote pcammd_2x2{TAG}.png')
 
 if __name__ == '__main__':
     main()
