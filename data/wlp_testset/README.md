@@ -246,11 +246,31 @@ Scoring: eroded cores (11 px circular / 7 px sector), middle slice. Figure: `ass
 | **f_p** R² | −1.316 | 0.952 | −0.583 | **0.967** |
 | slope | 1.36 | 0.87 | 0.88 | **0.96** |
 | RMSE | 0.044 | 0.006 | 0.036 | **0.005** |
-| sd within ROI, raw | 0.153/0.123/0.034 | 0.169/0.153/0.021 | 0.254/0.202/0.052 | 0.222/0.180/0.042 |
+| sd of the **delivered** map | 0.153/0.123/0.034 | 0.169/0.153/0.021 | 0.033/0.029/0.007 | 0.038/0.034/0.006 |
+| sd of the **raw** decode | 0.153/0.123/0.034 | 0.169/0.153/0.021 | 0.254/0.202/0.052 | 0.222/0.180/0.042 |
+| **SEM of the region mean** | 0.0127/0.0103/0.0029 | 0.0141/0.0128/0.0018 | 0.0213/0.0170/0.0043 | 0.0186/0.0151/0.0035 |
 
-Error bars come from the **raw** decode in every column, before TV. TV crushes within-region scatter
-without moving the region mean, so a standard deviation read off the smoothed map would describe the
-smoother rather than the data — this is `score_rois`' own convention.
+#### Three different spreads, and only one of them bounds the plotted point
+
+The error bars plot each column's **own delivered output** — Hamid's raw map (he has no denoising
+stage, so his two sd rows are identical) and Shu's TV-smoothed map. Read alone, that row says the
+delivered estimator is about 4× tighter (0.038 vs 0.169 on f_w). **That comparison is not an
+uncertainty statement and must not be quoted as one.** The three rows say three different things:
+
+- **delivered sd** — a property of the product. It is what a reader of the fraction map sees. TV
+  drives it down by construction; a stronger λ would drive it lower still without making anything
+  more accurate.
+- **raw sd** — how much one voxel is actually worth. Here Shu's is the *larger* of the two
+  (0.222 vs 0.169), because the clamp constrains Hamid's decode.
+- **SEM of the region mean** — `std(raw)/√(N/acf_len)`, acf_len = 1.65. This is the only one that
+  bounds the plotted point, and by it Shu's estimator is the *less* certain of the two
+  (0.0186 vs 0.0141 on f_w). It is computed from the raw decode on purpose: TV crushes within-region
+  scatter without moving the region mean, so the smoothed map's sd understates the mean's error by
+  roughly 5×.
+
+So the delivered map is smoother *and* its region mean is slightly less well pinned. Both are true,
+they are not in tension, and quoting the first as if it were the second is the single easiest way to
+oversell a denoised decomposition.
 
 **Calibration dominates the estimator.** Within a method, calibration moves f_w R² 0.55 → 0.92
 (Hamid) and −0.61 → 0.92 (Shu). Between methods at equal calibration the gap is 0.923 vs 0.924.
