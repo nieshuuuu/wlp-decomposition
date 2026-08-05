@@ -227,57 +227,77 @@ unusable.
 
 ### Head to head — two methods x two calibration states (`pca_mmd_2x2.py`)
 
-Identical scoring, identical regions, raw decode with no denoising, error bars = each region's own
-standard deviation. "Hamid" is his 3-pass clamped barycentric solver on his triangles; "Shu" is the
-unclamped estimator — three poly2 surfaces in (HU70, HU150) when calibrated, the affine NIST inverse
-when not. Calibrated means the 52 disjoint calibration cores, nothing else changes.
-Scoring is the delivered protocol: eroded cores (11 px circular / 7 px sector), middle slice.
-Figure: `assets/pcammd_2x2.png`.
+Complete pipelines on both sides. "Hamid" is his 3-pass clamped barycentric solver on his triangles,
+which has no denoising stage. "Shu" runs the **full delivered estimator including the σ_f-weighted
+coupled Huber-TV** (λ = 12.12, 25 sweeps, simplex projected once) — ported in `wlp_delivered.py`
+straight from `wlp_model_70_150.toml` and verified against `provenance.phys_rmse` to five decimals.
+Uncalibrated, "Shu" is the analytic inverse `f = Q⁻¹[1, HU₇₀, HU₁₅₀]` from theoretical endpoints —
+**zero fitted numbers** — with the same TV stage. Calibrated means the 52 disjoint calibration cores.
+Scoring: eroded cores (11 px circular / 7 px sector), middle slice. Figure: `assets/pcammd_2x2.png`.
 
 | | Hamid, no cal | Hamid, calibrated | Shu, no cal | Shu, calibrated |
 |---|---|---|---|---|
-| **f_w** R² | 0.549 | **0.923** | −1.717 | 0.921 |
-| slope | 0.78 | 0.85 | 1.24 | **1.04** |
-| RMSE | 0.061 | 0.025 | 0.149 | 0.025 |
-| sd within ROI | 0.153 | 0.169 | 0.254 | 0.222 |
-| **f_l** R² | 0.920 | 0.945 | −0.270 | **0.954** |
-| slope | 0.96 | 0.90 | 1.16 | **1.03** |
-| RMSE | 0.028 | 0.023 | 0.111 | 0.021 |
-| sd within ROI | 0.123 | 0.153 | 0.202 | 0.180 |
-| **f_p** R² | −1.316 | 0.952 | −0.663 | **0.968** |
-| slope | 1.36 | 0.87 | 0.89 | **0.99** |
-| RMSE | 0.044 | 0.006 | 0.037 | **0.005** |
-| sd within ROI | 0.034 | 0.021 | 0.052 | 0.042 |
+| **f_w** R² | 0.549 | 0.923 | −0.608 | **0.924** |
+| slope | 0.78 | 0.85 | 0.96 | **1.02** |
+| RMSE | 0.061 | 0.025 | 0.114 | 0.025 |
+| **f_l** R² | 0.920 | **0.945** | 0.340 | 0.941 |
+| slope | 0.96 | 0.90 | 0.92 | **1.02** |
+| RMSE | 0.028 | **0.023** | 0.080 | 0.024 |
+| **f_p** R² | −1.316 | 0.952 | −0.583 | **0.967** |
+| slope | 1.36 | 0.87 | 0.88 | **0.96** |
+| RMSE | 0.044 | 0.006 | 0.036 | **0.005** |
+| sd within ROI, raw | 0.153/0.123/0.034 | 0.169/0.153/0.021 | 0.254/0.202/0.052 | 0.222/0.180/0.042 |
 
-Three things this says, none of them what the earlier sections predicted:
+Error bars come from the **raw** decode in every column, before TV. TV crushes within-region scatter
+without moving the region mean, so a standard deviation read off the smoothed map would describe the
+smoother rather than the data — this is `score_rois`' own convention.
 
-**Calibration dominates the estimator.** Both methods are unusable without it and good with it. The
-within-method gap (Hamid 0.55 → 0.92 on f_w, −1.32 → 0.95 on f_p) is far larger than the
-between-method gap at equal calibration (0.923 vs 0.921 on f_w).
+**Calibration dominates the estimator.** Within a method, calibration moves f_w R² 0.55 → 0.92
+(Hamid) and −0.61 → 0.92 (Shu). Between methods at equal calibration the gap is 0.923 vs 0.924.
 
 **At equal calibration the two are a near-tie on water and lipid** — R² 0.923/0.945 versus
-0.921/0.954, RMSE 0.025/0.023 versus 0.025/0.021. His clamp buys variance reduction, which offsets
-the bias it costs. The separation that survives is protein (R² 0.968 vs 0.952, RMSE 0.005 vs 0.006)
-and, more importantly, slope.
+0.924/0.941, RMSE 0.025/0.023 versus 0.025/0.024. Hamid is marginally ahead on f_l. What separates
+them is protein (R² 0.967 vs 0.952, RMSE 0.005 vs 0.006) and **slope**: 1.02 / 1.02 / 0.96 versus
+0.85 / 0.90 / 0.87. The clamp trades slope for variance, and that trade is bias.
 
-**The clamp trades slope for variance, and that trade is bias.** Hamid's calibrated slopes are
-0.85 / 0.90 / 0.87; the unclamped slopes are 1.04 / 1.03 / 0.99. His within-region standard
-deviations are correspondingly smaller (0.169 vs 0.222 on f_w). If the deliverable is a region mean
-that must stay unbiased across a composition range, the slope matters more; if it is a per-voxel
-map, the standard deviation does. Both are tabulated because neither alone decides it.
+**TV is not a free win you can bolt onto anything.** Applied to Hamid's calibrated output with the
+same λ and the same σ_f weight, it makes every fraction *worse*: f_w RMSE 0.025 → 0.030, f_l
+0.023 → 0.030, f_p 0.0064 → 0.0072. His clamped decode is already low-variance, so the smoothing
+buys nothing and costs bias. On Shu's own calibrated decode TV is roughly neutral for region means
+(raw 0.025 / 0.021 / 0.005 → delivered 0.025 / 0.024 / 0.005 — it helps f_w slightly and costs f_l
+slightly); the stage exists for the per-voxel map, which is not what this table measures. Where TV
+genuinely earns its place is the uncalibrated analytic decode, whose per-voxel noise is largest:
+f_w R² −1.72 → −0.61, f_l −0.27 → 0.34.
 
-Note the sd row moves the *opposite* way to R² in the two no-calibration columns: the clamped decode
-has the smaller within-region spread in every fraction and is also the more accurate one there. A
-tight standard deviation is not evidence of accuracy — it is what a constrained estimator produces
-whether or not it is right.
+**Scoring protocol is worth as much as the method.** The same delivered estimator scores f_w RMSE
+0.025 on eroded cores and 0.036 on full insert masks — boundary voxels carry partial-volume mixing
+that is nonlinear in the decode. `--full` reproduces the harsher numbers; the ranking is unchanged.
 
-**Scoring protocol is worth as much as the method here.** The same "Shu, calibrated" estimator scores
-f_w RMSE 0.025 on eroded cores and 0.036 on full insert masks (R² 0.921 vs 0.840) — boundary voxels
-carry partial-volume mixing that is nonlinear in the decode. `--full` reproduces the harsher numbers;
-the ranking is unchanged. The eroded/middle-slice numbers above reproduce `fig5_scatter.png` of
-`wlp_decomposition.jl` to two decimals (0.025 / 0.021 / 0.005 versus its 0.025 / 0.024 / 0.005),
-which also shows that the shipped Huber-TV moves the *region mean* almost not at all — it is there
-for the per-voxel map, not for these statistics.
+### Can the calibration be computed instead of fitted?
+
+Partly, and the boundary is sharp. `docs/theo_vs_poly2_check.jl` settles it on the same 129 ROIs
+(pool-then-decode, so the numbers differ slightly from the table above):
+
+| decoder | fitted numbers | f_w RMSE | f_w bias |
+|---|---|---|---|
+| analytic Q⁻¹, theoretical endpoints only | 0 | 0.149 | −0.144 |
+| + constant HU offset | 2 | 0.057 | −0.045 |
+| + affine HU correction, 2 anchors | 4 | 0.062 | +0.049 |
+| + affine HU correction, 3 anchors | 4 | 0.035 | +0.017 |
+| + affine HU correction, 52 rods | 4 | 0.037 | −0.015 |
+| poly2 (ships) | 18 | 0.025 | −0.009 |
+
+The *structure* needs no calibration: with volume-additive mixing and closure, the inverse is exactly
+`f = Q⁻¹[1, HU₇₀, HU₁₅₀]`, the two-energy generalisation of the lever rule
+`f_l = (μ − μ_w)/(μ_l − μ_w)`. Six endpoint numbers from NIST determine it and nothing is fitted.
+
+What cannot be computed is that **the reconstruction does not return theory HU**. On the 52 rods the
+recon is `0.975 × theory − 2.68 HU` at 70 keV and `0.959 × theory + 0.60 HU` at 150 keV — a gain as
+well as an offset, from beam hardening and the FBP chain, not from the material physics. And with
+cond(G) ≈ 14 that is not a small correction: the same script's sensitivity table gives
+`dm = (−2.26, +0.51) HU → df_l = +0.076`. A ~2 HU data-side error becomes a 0.076 error in f_lipid,
+which is most of the physiological spread. Two anchors per energy fix gain and offset exactly, so
+the calibration burden is 4 numbers, not 18 — but it cannot be zero.
 
 ### The region standard deviations really are that large
 
