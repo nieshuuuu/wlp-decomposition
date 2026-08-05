@@ -165,6 +165,34 @@ f_collagen by 0.556 — no refit, purely the vertex-length ratio — moves f_p f
 −2.22 to RMSE 0.017 / R² 0.67. The least-squares best scale on this data is 0.450, and the gap
 between 0.450 and 0.556 is the 4.1° of direction error plus the clamping.
 
+#### Swapping that one row: `python3 pca_mmd_test.py --protein`
+
+The same run with the Collagen row replaced by (270.6, 290.1) HU and **nothing else touched** —
+same five triangles, same air rail, same iodine and hydroxyapatite, same solver. Figures carry a
+`_protein` suffix.
+
+| fraction | RMSE | CCC | slope | R² | sd within ROI |
+|---|---|---|---|---|---|
+| f_water | 0.090 *(was 0.080)* | 0.541 | 0.59 | **−0.000** *(was 0.220)* | 0.163 |
+| f_lipid | 0.066 *(was 0.041)* | 0.761 | 0.72 | **0.550** *(was 0.828)* | 0.148 |
+| f_protein | 0.026 *(was 0.052)* | 0.705 | **0.94** *(was 1.36)* | **0.210** *(was −2.215)* | 0.025 |
+
+**It fixes protein and breaks water and lipid.** f_p is the channel the wrong vertex was distorting,
+and correcting it does exactly what the geometry predicts: the slope goes 1.36 → 0.94, the uniform
+positive bias in the f_p error map disappears, RMSE halves, and R² crosses from −2.22 to 0.21. But
+f_w drops to R² = 0.000 — literally no better than predicting the mean — and f_l falls from 0.83 to
+0.55.
+
+The reason is that the short collagen vertex was making the triangle *fatter*, and a fatter triangle
+catches more noisy voxels inside it. Moving the third vertex out to true protein turns the W/L/P
+triangle into a thinner sliver, so the share of voxels that fall outside and get projected onto an
+edge rises from 43.5% to 47.9%, and the voxels with water pinned to exactly zero go from 42.6% to
+47.1%. The clamping bias that costs f_w its slope gets *worse*, not better.
+
+So the wrong endpoint was not simply a defect — it was accidentally compensating. Getting the
+physics right in one vertex is necessary but not sufficient; without also removing the clamp or
+adding a calibration, correcting it just moves the error between channels.
+
 ### What is actually buying the accuracy — `pca_mmd_compare.py`
 
 Five configurations, each changing exactly one thing. R² against the identity line; R² < 0 means the

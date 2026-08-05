@@ -8,9 +8,11 @@ Readout: the notebook returns six fractions (air, water, iodine, hydroxyapatite,
 Water -> f_w, Lipid -> f_l, Collagen -> f_p is the only correspondence its library admits; the
 leakage into iodine/HAp/air is reported rather than discarded.
 
-    python3 pca_mmd_test.py
+    python3 pca_mmd_test.py              # verbatim
+    python3 pca_mmd_test.py --protein    # one row swapped: Collagen -> the real protein endpoint
 """
 import os
+import sys
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -41,6 +43,18 @@ TRIANGLES = np.array([
     [LIPID, AIR, WATER],                 # T4 air-soft tissue
     [WATER, LIPID, COLLAGEN],            # T5 fat-muscle
 ], dtype=np.int32)
+
+# The ONE deviation, enabled by --protein: the Collagen row is a muscle-like hydrated rod, not dry
+# collagen, so it sits only 55.6% of the way along the water->protein ray. Swapping in the real
+# protein endpoint (NIST / Woodard & White 1986, wlp_model_70_150.toml) changes one row and nothing
+# else — same triangles, same air rail, same iodine and hydroxyapatite, same solver.
+PROTEIN_HU = (270.5833989652018, 290.09786893836923)
+SWAP_PROTEIN = '--protein' in sys.argv
+if SWAP_PROTEIN:
+    LIBRARY[COLLAGEN] = PROTEIN_HU
+TAG = '_protein' if SWAP_PROTEIN else ''
+VARIANT = ("Collagen row replaced by the real protein endpoint (270.6, 290.1) HU"
+           if SWAP_PROTEIN else "shipped library and triangles, only the input swapped")
 
 EPS = 1e-6
 
@@ -290,14 +304,15 @@ def main():
               f'R2 {m["r2"]:.4f}  sd_t {m["sd_t"]:.4f}  sd(ROI) {s.mean():.4f}  '
               f'RMSE(vox) {pv:.4f}')
     fig.suptitle(
-        f"Hamid's PCA-MMD run UNCHANGED — shipped library and triangles, only the input swapped\n"
+        f"Hamid's PCA-MMD — {VARIANT}\n"
         f'physiological held-out set, n={len(rois)} ROIs ({circ.sum()} circular + {(~circ).sum()} sector), '
-        f'full insert masks · Water→f_w, Lipid→f_l, Collagen→f_p · blue=circular, orange=sector\n'
+        f'full insert masks · Water→f_w, Lipid→f_l, '
+        f'{"Protein" if SWAP_PROTEIN else "Collagen"}→f_p · blue=circular, orange=sector\n'
         "error bars = each ROI's OWN standard deviation over its voxels (not the standard error of the ROI mean)",
         fontsize=10, fontweight='bold')
     fig.tight_layout(rect=(0, 0, 1, 0.90))
-    fig.savefig(os.path.join(ASSET, 'pcammd_phys_accuracy.png'), bbox_inches='tight')
-    print('wrote pcammd_phys_accuracy.png')
+    fig.savefig(os.path.join(ASSET, f'pcammd_phys_accuracy{TAG}.png'), bbox_inches='tight')
+    print(f'wrote pcammd_phys_accuracy{TAG}.png')
 
     # ── true / recovered / error maps, same decode as the scatter ────────────────────────────────
     for geom in ('circular', 'sector'):
@@ -333,10 +348,10 @@ def main():
                     err_im = im
         fig.colorbar(frac_im, ax=axes[:, 3], fraction=1.0, aspect=40, label='fraction (true / recovered)')
         fig.colorbar(err_im, ax=axes[:, 4], fraction=1.0, aspect=40, label='error (recovered − true)')
-        fig.suptitle(f"{geom.capitalize()} phantom ({scan}) — Hamid's PCA-MMD UNCHANGED\n"
+        fig.suptitle(f"{geom.capitalize()} phantom ({scan}) — Hamid's PCA-MMD, {VARIANT}\n"
                      'true & recovered (jet 0–1) vs error (blue–white–red), f_w / f_l / f_p',
-                     fontsize=12, fontweight='bold')
-        out = os.path.join(ASSET, f'pcammd_phys_maps_{geom}.png')
+                     fontsize=11, fontweight='bold')
+        out = os.path.join(ASSET, f'pcammd_phys_maps_{geom}{TAG}.png')
         fig.savefig(out, bbox_inches='tight')
         print(f'wrote {os.path.basename(out)}')
 
