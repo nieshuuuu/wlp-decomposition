@@ -21,3 +21,6 @@ LocalPreferences.toml
 # The small derived artefacts in pcat_ct/ (CSV tables, figures) ARE tracked — they are the
 # results, and they cost nothing to carry.
 pcat_ct/*.raw
+
+# Shareable test-set bundle — regenerable from data/recon/ by the command in README_shared_testset.md
+wlp_testset*.tar.gz
