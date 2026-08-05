@@ -98,66 +98,74 @@ small offset:
 Acquisition: 80/140 kVp, 984 views, no bowtie, distance-driven projector, FBP, then virtual
 monoenergetic synthesis at 70 and 150 keV. Noise is on; each scan has an independent noise realization.
 
-## Worked example — PCA-MMD scored on this set
+## Worked example — PCA-MMD run unchanged on this set
 
-`pca_mmd_test.py` runs the PCA-MMD decomposition of Khodajou-Chokami et al. (the barycentric
-three-pass solver, copied verbatim from `03_standalone_vectorized_PCAmmd.ipynb`) on the
-physiological set and writes `assets/pcammd_phys_accuracy.png` and
-`assets/pcammd_phys_maps_{circular,sector}.png`. Region level, eroded cores, 129 regions,
-per-voxel decode with **no denoising**:
+`pca_mmd_test.py` runs the PCA-MMD decomposition of Khodajou-Chokami et al. exactly as
+`03_standalone_vectorized_PCAmmd.ipynb` ships it — same six-material library, same five triangles,
+same HU clip, same three-pass barycentric solver. **Only the input images are swapped.** Nothing
+from this repository is fed into the method; the ground truth is used to score the output and
+never to fit it. Readout is the only correspondence its library admits: Water → f_w, Lipid → f_l,
+Collagen → f_p. Figures: `assets/pcammd_phys_accuracy.png`,
+`assets/pcammd_phys_maps_{circular,sector}.png`.
 
-| fraction | RMSE | CCC | slope | R² | sd(true) |
-|---|---|---|---|---|---|
-| f_water | 0.025 | 0.957 | 0.85 | 0.923 | 0.090 |
-| f_lipid | 0.023 | 0.970 | 0.90 | 0.945 | 0.099 |
-| f_protein | 0.006 | 0.973 | 0.87 | 0.952 | 0.029 |
+Region level, full insert masks, all 129 regions:
 
-### Things that will bite you, measured rather than guessed
+| fraction | RMSE | CCC | slope | R² | sd(true) | sd within ROI |
+|---|---|---|---|---|---|---|
+| f_water | 0.080 | 0.621 | 0.64 | 0.220 | 0.090 | 0.164 |
+| f_lipid | 0.041 | 0.909 | 0.86 | 0.828 | 0.099 | 0.142 |
+| f_protein | 0.052 | 0.458 | 1.36 | **−2.215** | 0.029 | 0.037 |
 
-**The material library must be refitted to this data.** The notebook ships Hamid's PCCT rod HU as
-a literal. Those are a scanner calibration, not part of the method, and they do not transfer: using
-them unchanged gives f_water RMSE 0.053 (vs 0.025 refitted) and f_protein RMSE 0.045 (vs 0.007).
-Fit the endpoints on the calibration cores instead — pure linear mixing, no intercept,
-`HU_e = Σ_m f_m · μ_{m,e}`, which fits with a residual standard deviation of 0.79 / 0.60 HU at
-70 / 150 keV:
+**f_protein has a negative R², so the constant predictor beats it.** Only f_lipid is usable, and
+even there the slope is 0.86 against a region-level RMSE of 0.041. The standard deviation inside a
+region is 0.16 / 0.14 / 0.04 — bigger than the entire physiological spread of the truth in every
+channel, which is what the confetti in the recovered maps is showing.
 
-| endpoint | HU 70 keV | HU 150 keV |
-|---|---|---|
-| water | −2.04 | −2.56 |
-| lipid | −111.64 | −76.60 |
-| protein | 259.97 | 282.88 |
+### Why — the mechanism, read off the output
 
-**Keep Air in the library even though no insert contains air.** The solver's last stage puts every
-voxel whose *nearest* library point is the lowest-HU material onto that material's line to water.
-That rail is written for air. Drop air and lipid inherits it: 84% of voxels get forced onto the
-lipid–water line, protein is zeroed there, and f_protein RMSE goes 0.007 → 0.029. Give it a
-water/lipid/protein triangle plus a lipid/air/water triangle.
+The solver never leaves the fat–muscle triangle T5 (water, lipid, collagen), and iodine, HAp and air
+take essentially nothing (mean fractions 0.0000 / 0.0000 / 0.0005). But 43.5% of voxels fall outside
+every triangle and are projected onto an edge, and the edge they land on is almost always the
+collagen–lipid one:
 
-**The PCA step is mathematically inert.** `numpy.linalg.eigh` returns an orthonormal basis, so the
-transform is a rigid rotation plus a translation; barycentric coordinates are affine-invariant and
-point-to-edge distances are preserved. Replacing the PCA with the identity changes the recovered
-fractions by 7e-15 — machine precision, over all 262144 voxels. PCA buys conditioning, not accuracy;
-do not expect it to move any number here.
+| assigned materials | share of voxels |
+|---|---|
+| Water + Collagen + Lipid | 50.0% |
+| **Collagen + Lipid (water pinned to exactly 0)** | **42.6%** |
+| Air + Water + Lipid | 6.5% |
 
-**The simplex projection costs you the slope.** 20.6% of core voxels land outside the triangle and
-are projected back onto it. That projection is one-sided and happens *before* the region mean, so it
-is a Jensen bias, not noise: it shrinks the slope to 0.85–0.90. The same decode without the
-projection (the unclamped affine inverse) gives slope 1.04 / 1.04 / 0.97. The trade is real in both
-directions — clamping *lowers* RMSE for water and lipid (0.025 vs 0.028, 0.023 vs 0.024) and *raises*
-it for protein (0.006 vs 0.005). If you report slope, say which one you ran.
+So on 42.6% of voxels water is set to zero, not estimated. That single fact produces every number in
+the table: it drags the region-mean f_w down (slope 0.64, R² 0.22), and the water that was removed
+has to go somewhere, so it is absorbed as collagen — which is why recovered f_protein spans
+[0.018, 0.218] against a true range of [0.001, 0.132] and sits above the identity line everywhere.
+The f_p error map is uniformly positive for this reason.
+
+This is a library problem, not a solver problem. The collagen vertex (135.3, 166.8) HU and the lipid
+vertex (−112.0, −81.1) HU come from Hamid's PCCT rods; the physiological inserts here are fatty
+soft tissue whose true composition simply does not lie inside the triangle those vertices span.
+Refitting the three endpoints on the 52 calibration cores — the same solver, only the library
+changed — moves f_water RMSE 0.080 → 0.025 and f_protein 0.052 → 0.006. **That refit is a different
+experiment** and is not what the table above reports.
 
 ### Reproduction details worth pinning
 
-- **Slice.** Score the middle slice: `np.fromfile(...).reshape(3, 512, 512)[1]`. The resulting array
-  is indexed `[y, x]`.
-- **Erosion.** Region cores are voxels within 11 px of the label centroid for circular inserts and
-  7 px for sectors, matching `wlp_decomposition.jl:485` and `:896`. The masks themselves are full
-  inserts (see trap 1 above).
-- **Error bars are not std/√N.** FBP correlates neighbouring pixels, so N voxels are not N
-  independent samples. The integrated autocorrelation of the residual image (region HU minus its own
-  mean) along x is `acf_len = 1 + 2·Σ_{d≥1} max(ACF(d), 0) = 1.65` voxels per independent sample, so
-  the standard error of the region mean is `per-voxel standard deviation / √(N/1.65)`. Using √N
-  understates it by 28%. This is a property of the data, not of any decoder — PCA-MMD itself never
-  uses it.
-- **`calibration/label_comps.csv` has 65 rows, not 52.** The extra 13 are `deliveredmap`, a display
-  thorax. Filter to `noise_sim*` to get the 52 cores quoted above.
+- **Layout.** `np.fromfile(...).reshape(3, 512, 512)`; each slice is indexed `[y, x]`. The maps above
+  show the middle slice, index 1; the scoring pools all three.
+- **The masks are full inserts** (1686 voxels each), used unmodified here. Eroding ~2–3 px is the
+  right move for a method being tuned, but it is a change to the protocol, so it is not applied to
+  this verbatim run.
+- **The notebook clips HU to ≥ −1024** before decomposing (cell 9). Keep it — it is part of the
+  pipeline, and dropping it lets out-of-FOV padding drag the PCA fit.
+- **The PCA step is mathematically inert.** `numpy.linalg.eigh` returns an orthonormal basis, so the
+  transform is a rigid rotation plus a translation; barycentric coordinates are affine-invariant and
+  point-to-edge distances are preserved. Replacing the PCA with the identity changes the recovered
+  fractions by 7e-15 over all 262144 voxels. PCA buys conditioning, not accuracy — do not expect it
+  to move any number here.
+- **Error bars are the standard deviation within each region**, not the standard error of the region
+  mean. The two differ by √n_eff and tell different stories: the standard deviation says what one
+  voxel is worth, the standard error says how well the region mean is pinned. If you do want the
+  latter, note that FBP correlates neighbouring pixels, so N voxels are not N independent samples —
+  the integrated autocorrelation of the residual image is 1.65 voxels per independent sample, and
+  dividing by √N instead of √(N/1.65) understates the error by 28%.
+- **`calibration/label_comps.csv` has 65 rows, not the 52 quoted above.** The extra 13 are
+  `deliveredmap`, a display thorax. Filter to `noise_sim*`.
