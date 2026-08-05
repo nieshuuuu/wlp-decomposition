@@ -1,10 +1,12 @@
-"""Score the PCA-MMD notebook (03_standalone_vectorized_PCAmmd.ipynb) on the physiological test set.
+"""Run Hamid's PCA-MMD notebook (03_standalone_vectorized_PCAmmd.ipynb) VERBATIM on this test set.
 
-The decomposition below is copied VERBATIM from the notebook's cells 7/13/15. Only the material
-library changes: the notebook's LIBRARY holds Hamid's PCCT rod HU (air/water/iodine/HAp/collagen/
-lipid), which is a scanner-specific calibration, not part of the method. Here the water/lipid/protein
-endpoints are fitted on the 52 disjoint calibration cores, then the notebook's 3-pass barycentric
-solver runs unchanged on the held-out physiological set.
+Nothing from wlp-decomposition is fed into the method. The material library, the triangles, the HU
+clip and the three-pass barycentric solver are all exactly as the notebook ships them; the only
+change is the input images. Ground truth is used only to score the output, never to fit it.
+
+Readout: the notebook returns six fractions (air, water, iodine, hydroxyapatite, collagen, lipid).
+Water -> f_w, Lipid -> f_l, Collagen -> f_p is the only correspondence its library admits; the
+leakage into iodine/HAp/air is reported rather than discarded.
 
     python3 pca_mmd_test.py
 """
@@ -16,15 +18,33 @@ import matplotlib.pyplot as plt
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSET = os.path.join(HERE, "..", "..", "assets")
 PHYS = os.path.join(HERE, "physiological")
-CAL = os.path.join(HERE, "calibration")
 
 N = 512
-MIDZ = 1                      # notebook scores the mid slice: Julia size(v,3)÷2+1 = 2 → 0-based 1
-CORE_RPX_CIRC = 11            # round(INS_R/RECON_PX_MM - EROSION_PX), wlp_decomposition.jl:485
-CORE_RPX_SECT = 7             # wlp_decomposition.jl:896
-ROD0 = 8
 
-# ── notebook cell 7 ────────────────────────────────────────────────────────────────────────────
+# ══ notebook cell 5 — material library, verbatim ════════════════════════════════════════════════
+AIR, WATER, IODINE, HYDROXYAPATITE, COLLAGEN, LIPID = range(6)
+MATERIAL_NAMES = ('Air', 'Water', 'Iodine', 'Hydroxyapatite', 'Collagen', 'Lipid')
+
+LIBRARY = np.array([
+    [-998.645, -999.613],   # Air
+    [  -3.218,   -4.807],   # Water
+    [ 294.200,   28.200],   # Iodine (20 mg/mL Sun Nuclear)
+    [ 675.000,  334.200],   # Hydroxyapatite
+    [ 135.300,  166.780],   # Collagen
+    [-111.980,  -81.060],   # Lipid
+], dtype=np.float64)
+
+TRIANGLES = np.array([
+    [WATER, COLLAGEN, HYDROXYAPATITE],   # T1 bone-soft tissue
+    [IODINE, HYDROXYAPATITE, WATER],     # T2 calcified tissues with iodine
+    [WATER, AIR, IODINE],                # T3 iodine near air
+    [LIPID, AIR, WATER],                 # T4 air-soft tissue
+    [WATER, LIPID, COLLAGEN],            # T5 fat-muscle
+], dtype=np.int32)
+
+EPS = 1e-6
+
+# ══ notebook cell 7 ═════════════════════════════════════════════════════════════════════════════
 def fit_pca(points):
     pts = np.asarray(points, dtype=np.float64)
     finite = np.all(np.isfinite(pts), axis=1)
@@ -44,9 +64,7 @@ def fit_pca(points):
             eigvecs[:, i] *= -1.0
     return mean, eigvecs.T, eigvals
 
-# ── notebook cell 13 ───────────────────────────────────────────────────────────────────────────
-EPS = 1e-6
-
+# ══ notebook cell 13 ════════════════════════════════════════════════════════════════════════════
 def signed_area(a, b, c):
     return 0.5 * ((b[..., 0] - a[..., 0]) * (c[..., 1] - a[..., 1])
                   - (b[..., 1] - a[..., 1]) * (c[..., 0] - a[..., 0]))
@@ -91,11 +109,10 @@ def barycentric_per_voxel(points, tri_verts):
                      signed_area(v0, points, v2) / A_full,
                      signed_area(v0, v1, points) / A_full], axis=-1)
 
-# ── notebook cell 15 ───────────────────────────────────────────────────────────────────────────
+# ══ notebook cell 15 ════════════════════════════════════════════════════════════════════════════
 PASS_INTERIOR, PASS_EDGE, PASS_PROJECTION = 1, 2, 3
 
-def _decompose_chunk(pca_points, points_orig, tri_verts_pca, library_values, triangles_idx,
-                     water_idx, eps=EPS):
+def _decompose_chunk(pca_points, points_orig, tri_verts_pca, library_values, triangles_idx, eps=EPS):
     M = pca_points.shape[0]
     Nm = library_values.shape[0]
     out = np.zeros((M, Nm), dtype=np.float64)
@@ -151,23 +168,23 @@ def _decompose_chunk(pca_points, points_orig, tri_verts_pca, library_values, tri
         out[global_idx[:, None], triangles_idx[chosen_p]] = lam_proj
         pass_idx[global_idx] = PASS_PROJECTION
 
-    # notebook's air rail: voxels whose nearest library point is the lowest-HU material are put on
-    # the (lowest -> water) line. Needs Air present, else lipid inherits the rail and f_p is killed.
     lowest_idx = int(np.argmin(library_values.sum(axis=1)))
     dists = np.linalg.norm(points_orig[:, None, :] - library_values[None, :, :], axis=-1)
     selected = np.argmin(dists, axis=-1) == lowest_idx
     if selected.any():
         a = library_values[lowest_idx]
-        ab = library_values[water_idx] - a
+        ab = library_values[WATER] - a
         t = np.clip(((points_orig[selected] - a) @ ab) / float(ab @ ab), 0.0, 1.0)
         idx = np.where(selected)[0]
         out[idx, :] = 0.0
         out[idx, lowest_idx] = 1.0 - t
-        out[idx, water_idx] = t
+        out[idx, WATER] = t
         pass_idx[idx] = PASS_PROJECTION
     return out, pass_idx
 
-def decompose(I1, I2, library_values, triangles_idx, water_idx, eps=EPS, chunk_size=200_000):
+def decompose(I1, I2, library_values=LIBRARY, triangles_idx=TRIANGLES, eps=EPS, chunk_size=200_000):
+    if I1.shape != I2.shape:
+        raise ValueError(f'I1, I2 shape mismatch: {I1.shape} vs {I2.shape}')
     flat_shape = I1.shape
     points = np.column_stack([I1.ravel(), I2.ravel()]).astype(np.float64)
     M, Nm = points.shape[0], library_values.shape[0]
@@ -179,180 +196,127 @@ def decompose(I1, I2, library_values, triangles_idx, water_idx, eps=EPS, chunk_s
     for s in range(0, M, chunk_size):
         e = min(s + chunk_size, M)
         f, p = _decompose_chunk(pca_points_full[s:e], points[s:e], tri_verts_pca,
-                                library_values, triangles_idx, water_idx, eps)
+                                library_values, triangles_idx, eps)
         fractions[s:e], pass_index[s:e] = f, p
     return {'fractions': fractions.reshape(flat_shape + (Nm,)),
             'pass_index': pass_index.reshape(flat_shape), 'mean': mean, 'W': W, 'eigvals': eigvals}
 
-# ── data ───────────────────────────────────────────────────────────────────────────────────────
+# ══ scoring — ground truth is used HERE ONLY, never inside the method ═══════════════════════════
 def load_raw(path, dtype):
-    return np.fromfile(path, dtype).reshape(3, N, N)[MIDZ]
-
-def cores(labmap, lab, rpx):
-    """Eroded interior core: voxels within rpx of the label centroid (wlp_decomposition.jl:672)."""
-    jj, ii = np.nonzero(labmap == lab)
-    if jj.size == 0:
-        return None
-    d2 = (ii - ii.mean()) ** 2 + (jj - jj.mean()) ** 2
-    keep = d2 <= rpx ** 2
-    return jj[keep], ii[keep]
-
-def affine_decode(lo, hi, MU):
-    """Unclamped affine inverse f = Q^-1·[1,HU70,HU150] — the theory baseline the README documents.
-    Control only: identical to PCA-MMD's interior pass, but never projected onto the simplex."""
-    Q = np.vstack([np.ones(3), MU.T])
-    return np.linalg.solve(Q, np.stack([np.ones(lo.size), lo.ravel(), hi.ravel()])).T.reshape(lo.shape + (3,))
-
-def scan_rois(folder, scan, labmap, gt, rpx, lib, tris, water_idx, mat_cols, MU):
-    lo = load_raw(os.path.join(folder, f'{scan}_vmi70keV_512x512x3_float32.raw'), np.float32)
-    hi = load_raw(os.path.join(folder, f'{scan}_vmi150keV_512x512x3_float32.raw'), np.float32)
-    res = decompose(lo, hi, lib, tris, water_idx)
-    frac = res['fractions'][..., mat_cols]
-    aff = affine_decode(lo, hi, MU)
-    rows = []
-    for _, g in gt[gt.scan == scan].iterrows():
-        c = cores(labmap, int(g.label), rpx)
-        if c is None:
-            continue
-        v = frac[c]                                     # (n_core, 3)
-        rows.append(dict(scan=scan, label=int(g.label),
-                         t=np.array([g.f_water, g.f_lipid, g.f_protein]),
-                         p=v.mean(axis=0), sd=v.std(axis=0, ddof=1), n=v.shape[0],
-                         a=aff[c].mean(axis=0), pas=res['pass_index'][c], lo=lo[c], hi=hi[c]))
-    return rows, frac, lo, hi
+    return np.fromfile(path, dtype).reshape(3, N, N)
 
 def metrics(t, r):
-    """wlp_decomposition.jl:417 — R² is vs the identity line, not Pearson r²."""
+    """R² is against the identity line, not Pearson r²."""
     mt, mr = t.mean(), r.mean()
-    st2 = ((t - mt) ** 2).mean(); sr2 = ((r - mr) ** 2).mean(); str_ = ((t - mt) * (r - mr)).mean()
-    return dict(ccc=2 * str_ / (st2 + sr2 + (mt - mr) ** 2), slope=str_ / st2,
+    st2 = ((t - mt) ** 2).mean(); sr2 = ((r - mr) ** 2).mean(); s_tr = ((t - mt) * (r - mr)).mean()
+    return dict(ccc=2 * s_tr / (st2 + sr2 + (mt - mr) ** 2), slope=s_tr / st2,
                 rmse=np.sqrt(((r - t) ** 2).mean()),
                 r2=1 - ((r - t) ** 2).sum() / ((t - mt) ** 2).sum(), sd_t=np.sqrt(st2))
 
-def acf_len_of(resid_rows):
-    """Voxels per independent sample along x (wlp_decomposition.jl:822): 1 + 2·Σ max(ACF,0)."""
-    lag_num = np.zeros(7); lag_den = 0.0
-    for r in resid_rows:
-        lag_den += (r ** 2).mean() * r.size
-        for d in range(7):
-            lag_num[d] += (r[:r.size - d] * r[d:]).sum() if d else (r * r).sum()
-    acf = lag_num / lag_den
-    return 1 + 2 * np.maximum(acf[1:], 0).sum()
-
 def main():
-    # 1 ── endpoints from the 52 CALIBRATION cores. Pure linear mixing, no intercept:
-    #      HU_e = Σ_m f_m · μ_{m,e}. This is the affine model the README documents.
-    cal_gt = pd.read_csv(os.path.join(CAL, 'label_comps.csv'))
-    cal_gt = cal_gt[cal_gt.scan.str.startswith('noise_sim')]     # the 52 cores the README documents;
-    cal_lab = load_raw(os.path.join(CAL, 'labels_512x512x3_uint8.raw'), np.uint8)  # deliveredmap is a display thorax
-    F, H = [], []
-    for scan in sorted(cal_gt.scan.unique()):
-        lo = load_raw(os.path.join(CAL, f'{scan}_vmi70keV_512x512x3_float32.raw'), np.float32)
-        hi = load_raw(os.path.join(CAL, f'{scan}_vmi150keV_512x512x3_float32.raw'), np.float32)
-        for _, g in cal_gt[cal_gt.scan == scan].iterrows():
-            c = cores(cal_lab, int(g.label), CORE_RPX_CIRC)
-            F.append([g.f_water, g.f_lipid, g.f_protein])
-            H.append([lo[c].mean(), hi[c].mean()])
-    F, H = np.array(F), np.array(H)
-    MU, *_ = np.linalg.lstsq(F, H, rcond=None)                      # rows: water, lipid, protein
-    resid = H - F @ MU
-    print(f'endpoint fit on {len(F)} calibration cores, residual std '
-          f'{resid[:, 0].std():.2f} / {resid[:, 1].std():.2f} HU (70/150 keV)')
-    for nm, m in zip(('water', 'lipid', 'protein'), MU):
-        print(f'  mu_{nm:<8s} ({m[0]:8.2f}, {m[1]:8.2f}) HU')
-
-    AIR, WATER, LIPID, PROTEIN = 0, 1, 2, 3
-    LIB = np.vstack([[-1000.0, -1000.0], MU])
-    TRIS = np.array([[WATER, LIPID, PROTEIN], [LIPID, AIR, WATER]], dtype=np.int32)
-    MAT_COLS = [WATER, LIPID, PROTEIN]
-    # cond of the lipid/protein directions measured from water — wlp_decomposition.jl:1800
-    print(f'cond(G) = {np.linalg.cond((MU[1:] - MU[0]).T):.1f}')
-
-    # 2 ── decompose the held-out physiological set
     gt = pd.read_csv(os.path.join(PHYS, 'label_comps.csv'))
     labs = {g: load_raw(os.path.join(PHYS, f'labels_{g}_512x512x3_uint8.raw'), np.uint8)
             for g in ('circular', 'sector')}
+
     rois, maps = [], {}
     for scan in sorted(gt.scan.unique()):
         geom = 'circular' if 'circular' in scan else 'sector'
-        rpx = CORE_RPX_CIRC if geom == 'circular' else CORE_RPX_SECT
-        r, frac, lo, hi = scan_rois(PHYS, scan, labs[geom], gt, rpx, LIB, TRIS, WATER, MAT_COLS, MU)
-        for x in r:
-            x['geom'] = geom
-        rois += r
+        lo = load_raw(os.path.join(PHYS, f'{scan}_vmi70keV_512x512x3_float32.raw'), np.float32)
+        hi = load_raw(os.path.join(PHYS, f'{scan}_vmi150keV_512x512x3_float32.raw'), np.float32)
+        lo = np.clip(lo, -1024.0, None); hi = np.clip(hi, -1024.0, None)   # notebook cell 9
+        res = decompose(lo, hi)
+        frac = res['fractions']
+        for _, g in gt[gt.scan == scan].iterrows():
+            sel = labs[geom] == int(g.label)                # FULL insert mask, no erosion
+            v = frac[sel]                                   # (n_vox, 6)
+            rois.append(dict(scan=scan, geom=geom, label=int(g.label),
+                             t=np.array([g.f_water, g.f_lipid, g.f_protein]),
+                             p=v[:, [WATER, LIPID, COLLAGEN]].mean(axis=0),
+                             sd=v[:, [WATER, LIPID, COLLAGEN]].std(axis=0, ddof=1),
+                             leak=v[:, [IODINE, HYDROXYAPATITE, AIR]].mean(axis=0),
+                             vox=v[:, [WATER, LIPID, COLLAGEN]], n=sel.sum(),
+                             pas=res['pass_index'][sel],
+                             # which library materials the solver actually used, read back off the
+                             # output — the code itself is not modified to report its triangle
+                             combo=[tuple(np.nonzero(row > 1e-9)[0]) for row in v]))
         if scan in ('phys_circular_sim1', 'phys_sector_sim1'):
             maps[geom] = (frac, scan)
-    print(f'scored {len(rois)} ROIs ({sum(r["geom"]=="circular" for r in rois)} circular + '
-          f'{sum(r["geom"]=="sector" for r in rois)} sector)')
 
-    # 3 ── SEM of the ROI mean, n_eff = N / acf_len (correlated noise ⇒ √N understates it)
-    acf_len = acf_len_of([r['lo'] - r['lo'].mean() for r in rois])
-    print(f'acf_len = {acf_len:.2f} voxels per independent sample')
-    T = np.array([r['t'] for r in rois]); P = np.array([r['p'] for r in rois])
-    SEM = np.array([r['sd'] / np.sqrt(r['n'] / acf_len) for r in rois])
     circ = np.array([r['geom'] == 'circular' for r in rois])
-
-    # Where does the slope go? Every core voxel that leaves the triangle is projected back onto it,
-    # a ONE-SIDED move applied before the ROI mean — Jensen bias, not noise. The unclamped affine
-    # inverse is the same estimator without that projection, so the two slopes isolate it.
-    pas = np.concatenate([r['pas'] for r in rois])
-    print('pass mix over core voxels: ' + '  '.join(
-        f'{nm} {100*np.mean(pas==k):.1f}%' for k, nm in ((1, 'interior'), (2, 'edge'), (3, 'projected'))))
-    A = np.array([r['a'] for r in rois])
-    for k, nm in enumerate(('f_w', 'f_l', 'f_p')):
-        mp, ma = metrics(T[:, k], P[:, k]), metrics(T[:, k], A[:, k])
-        print(f'  {nm}: slope PCA-MMD {mp["slope"]:.3f} vs unclamped affine {ma["slope"]:.3f}   '
-              f'| RMSE {mp["rmse"]:.4f} vs {ma["rmse"]:.4f}')
-
-    # 4 ── accuracy scatter
+    T = np.array([r['t'] for r in rois]); P = np.array([r['p'] for r in rois])
+    SD = np.array([r['sd'] for r in rois])                  # standard deviation within each ROI
     names = ('f_w', 'f_l', 'f_p')
-    fig, axes = plt.subplots(1, 3, figsize=(15, 5.6), dpi=130)
+
+    print(f'{len(rois)} ROIs ({circ.sum()} circular + {(~circ).sum()} sector), '
+          f'{rois[0]["n"]} voxels each (full insert masks, no erosion)')
+    pas = np.concatenate([r['pas'] for r in rois])
+    print('pass mix: ' + '  '.join(f'{nm} {100*np.mean(pas==k):.1f}%'
+                                   for k, nm in ((1, 'interior'), (2, 'edge'), (3, 'projected'))))
+    leak = np.array([r['leak'] for r in rois]).mean(axis=0)
+    print(f'mean leakage into iodine / HAp / air: {leak[0]:.4f} / {leak[1]:.4f} / {leak[2]:.4f}')
+    from collections import Counter
+    cnt = Counter(c for r in rois for c in r['combo'])
+    tot = sum(cnt.values())
+    for combo, n in cnt.most_common(5):
+        print(f'  {100*n/tot:5.1f}%  {" + ".join(MATERIAL_NAMES[m] for m in combo)}')
+    for k, nm in enumerate(names):
+        print(f'  {nm}: true range [{T[:,k].min():.3f}, {T[:,k].max():.3f}]  '
+              f'recovered range [{P[:,k].min():.3f}, {P[:,k].max():.3f}]  '
+              f'sd within ROI {SD[:,k].mean():.3f}')
+
+    # ── accuracy scatter: error bars are the PER-VOXEL standard deviation ────────────────────────
+    fig, axes = plt.subplots(1, 3, figsize=(15, 5.8), dpi=130)
     for k, ax in enumerate(axes):
-        t, p, s = T[:, k], P[:, k], SEM[:, k]
+        t, p, s = T[:, k], P[:, k], SD[:, k]
         m = metrics(t, p)
-        lo_, hi_ = min(t.min(), (p - s).min()), max(t.max(), (p + s).max())
+        pv = np.sqrt(np.mean([((r['vox'][:, k] - r['t'][k]) ** 2).mean() for r in rois]))
+        lo_ = min(t.min(), (p - s).min()); hi_ = max(t.max(), (p + s).max())
         d = 0.06 * (hi_ - lo_)
         ax.plot([lo_, hi_], [lo_, hi_], '--', color='gray', lw=1.2, zorder=1)
-        ax.errorbar(t, p, yerr=s, fmt='none', ecolor=(0, 0, 0, 0.55), elinewidth=1.1, capsize=2.5, zorder=2)
+        ax.errorbar(t, p, yerr=s, fmt='none', ecolor=(0, 0, 0, 0.45), elinewidth=1.0, capsize=2.5, zorder=2)
         ax.scatter(t[circ], p[circ], s=26, c='steelblue', zorder=3, label='circular')
         ax.scatter(t[~circ], p[~circ], s=26, c='orange', zorder=3, label='sector')
         ax.set(xlim=(lo_ - d, hi_ + d), ylim=(lo_ - d, hi_ + d), aspect='equal',
                xlabel=f'true {names[k]}', ylabel='recovered' if k == 0 else '', title=names[k])
-        ax.text(0.03, 0.97, f'RMSE   {m["rmse"]:.3f}\nCCC    {m["ccc"]:.3f}\n  sd(true) {m["sd_t"]:.3f}\n'
-                            f'slope  {m["slope"]:.2f}\nR²     {m["r2"]:.3f}',
+        ax.text(0.03, 0.97,
+                f'RMSE   {m["rmse"]:.3f}\nCCC    {m["ccc"]:.3f}\n  sd(true) {m["sd_t"]:.3f}\n'
+                f'slope  {m["slope"]:.2f}\nR²     {m["r2"]:.3f}\n'
+                f'mean sd within ROI\n  {s.mean():.3f}  (range {s.min():.3f}–{s.max():.3f})',
                 transform=ax.transAxes, va='top', ha='left', fontsize=9, family='monospace')
         ax.grid(alpha=0.25)
         if k == 0:
             ax.legend(loc='lower right', fontsize=8)
         print(f'  {names[k]}: RMSE {m["rmse"]:.4f}  CCC {m["ccc"]:.4f}  slope {m["slope"]:.3f}  '
-              f'R2 {m["r2"]:.4f}  sd_t {m["sd_t"]:.4f}')
+              f'R2 {m["r2"]:.4f}  sd_t {m["sd_t"]:.4f}  sd(ROI) {s.mean():.4f}  '
+              f'RMSE(vox) {pv:.4f}')
     fig.suptitle(
-        f'PCA-MMD on the physiological held-out set — n={len(rois)} ROIs '
-        f'({circ.sum()} circular + {(~circ).sum()} sector), eroded cores, per-voxel decode, no denoising\n'
-        'library endpoints fitted on the 52 disjoint calibration cores · blue=circular, orange=sector · '
-        f'error bars = standard error of the ROI mean, n_eff = N/{acf_len:.1f} (correlated noise)',
+        f"Hamid's PCA-MMD run UNCHANGED — shipped library and triangles, only the input swapped\n"
+        f'physiological held-out set, n={len(rois)} ROIs ({circ.sum()} circular + {(~circ).sum()} sector), '
+        f'full insert masks · Water→f_w, Lipid→f_l, Collagen→f_p · blue=circular, orange=sector\n'
+        "error bars = each ROI's OWN standard deviation over its voxels (not the standard error of the ROI mean)",
         fontsize=10, fontweight='bold')
-    fig.tight_layout(rect=(0, 0, 1, 0.93))
-    fig.savefig(os.path.join(ASSET, 'pcammd_phys_accuracy.png'))
+    fig.tight_layout(rect=(0, 0, 1, 0.90))
+    fig.savefig(os.path.join(ASSET, 'pcammd_phys_accuracy.png'), bbox_inches='tight')
     print('wrote pcammd_phys_accuracy.png')
 
-    # 5 ── true / recovered / error maps, masked to the inserts (same decode as the scatter)
-    for geom, rpx in (('circular', CORE_RPX_CIRC), ('sector', CORE_RPX_SECT)):
+    # ── true / recovered / error maps, same decode as the scatter ────────────────────────────────
+    for geom in ('circular', 'sector'):
         frac, scan = maps[geom]
         labmap = labs[geom]
-        tru = np.full((N, N, 3), np.nan)
+        tru = np.full((3, N, N, 3), np.nan)
         for _, g in gt[gt.scan == scan].iterrows():
-            sel = labmap == int(g.label)
-            tru[sel] = [g.f_water, g.f_lipid, g.f_protein]
-        jj, ii = np.nonzero(~np.isnan(tru[..., 1]))
+            tru[labmap == int(g.label)] = [g.f_water, g.f_lipid, g.f_protein]
+        z = 1
+        jj, ii = np.nonzero(~np.isnan(tru[z, ..., 1]))
         pad = 25
-        sl = (slice(max(0, jj.min() - pad), jj.max() + pad), slice(max(0, ii.min() - pad), ii.max() + pad))
+        sl = (z, slice(max(0, jj.min() - pad), jj.max() + pad), slice(max(0, ii.min() - pad), ii.max() + pad))
+        rec = frac[..., [WATER, LIPID, COLLAGEN]]
         fig, axes = plt.subplots(3, 5, figsize=(12, 9.6), dpi=150,
                                  gridspec_kw=dict(width_ratios=[1, 1, 1, 0.07, 0.07]))
         for a in axes[:, 3:].ravel():
             a.axis('off')
         for row in range(3):
-            tl = tru[sl][..., row]; rf = np.where(np.isnan(tl), np.nan, frac[sl][..., row])
+            tl = tru[sl][..., row]; rf = np.where(np.isnan(tl), np.nan, rec[sl][..., row])
             for col, (img, ttl, cm, cr) in enumerate((
                     (tl, 'true', 'jet', (0, 1)), (rf, 'recovered', 'jet', (0, 1)),
                     (rf - tl, 'error', 'RdBu_r', (-0.3, 0.3)))):
@@ -362,18 +326,15 @@ def main():
                 if row == 0:
                     ax.set_title(ttl, fontweight='bold')
                 if col == 0:
-                    ax.set_ylabel(('f_w', 'f_l', 'f_p')[row], fontweight='bold')
+                    ax.set_ylabel(names[row], fontweight='bold')
                 if col == 1:
                     frac_im = im
                 if col == 2:
                     err_im = im
-        fig.colorbar(frac_im, ax=axes[:, 3], fraction=1.0, aspect=40,
-                     label='fraction (true / recovered)')
-        fig.colorbar(err_im, ax=axes[:, 4], fraction=1.0, aspect=40,
-                     label='error (recovered − true)')
-        fig.suptitle(f'{geom.capitalize()} phantom ({scan}) — PCA-MMD true & recovered (jet 0–1) '
-                     'vs error (blue–white–red), f_w / f_l / f_p\n'
-                     'per-voxel decode, no denoising — the scatter of a single voxel is the method, not an artifact',
+        fig.colorbar(frac_im, ax=axes[:, 3], fraction=1.0, aspect=40, label='fraction (true / recovered)')
+        fig.colorbar(err_im, ax=axes[:, 4], fraction=1.0, aspect=40, label='error (recovered − true)')
+        fig.suptitle(f"{geom.capitalize()} phantom ({scan}) — Hamid's PCA-MMD UNCHANGED\n"
+                     'true & recovered (jet 0–1) vs error (blue–white–red), f_w / f_l / f_p',
                      fontsize=12, fontweight='bold')
         out = os.path.join(ASSET, f'pcammd_phys_maps_{geom}.png')
         fig.savefig(out, bbox_inches='tight')
