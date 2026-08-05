@@ -293,6 +293,23 @@ f_w R² −1.72 → −0.61, f_l −0.27 → 0.34.
 0.025 on eroded cores and 0.036 on full insert masks — boundary voxels carry partial-volume mixing
 that is nonlinear in the decode. `--full` reproduces the harsher numbers; the ranking is unchanged.
 
+### The delivered result as a spreadsheet
+
+`assets/wlp_delivered_recovered_vs_true.xlsx` holds the best result (delivered estimator, calibrated)
+in a form you can audit cell by cell. Three sheets:
+
+- **Data** — one row per region (129): scan, label, geometry, voxel count, region-mean HU at both
+  energies, true and recovered f_w/f_l/f_p, and the three spreads. The error, SEM and identity-line
+  columns are formulas, not pasted numbers.
+- **Statistics** — RMSE, R², slope, CCC, bias and the normalised ratios, each an in-cell formula over
+  the Data range (`SUMXMY2`, `DEVSQ`, `COVAR`, `VARP`), so editing Data recomputes everything.
+  A cross-check row differences them against `provenance.phys_rmse` from `wlp_model_70_150.toml`;
+  it agrees to 5×10⁻⁶.
+- **Charts** — three recovered-vs-true scatters whose series, error bars and 1:1 line are all cell
+  references into Data, so the plots move with the numbers.
+
+`acf_len` is the one blue input cell; the SEM column reads it, so changing it repropagates.
+
 ### Can the calibration be computed instead of fitted?
 
 Partly, and the boundary is sharp. `docs/theo_vs_poly2_check.jl` settles it on the same 129 ROIs
