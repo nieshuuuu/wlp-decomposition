@@ -336,6 +336,114 @@ cond(G) ≈ 14 that is not a small correction: the same script's sensitivity tab
 which is most of the physiological spread. Two anchors per energy fix gain and offset exactly, so
 the calibration burden is 4 numbers, not 18 — but it cannot be zero.
 
+### Where the uncalibrated gap actually comes from — and why it is not a real advantage
+
+Both tables in this section come from `pca_mmd_clamp_attribution.py`.
+
+Rung C above (theoretical endpoints, unclamped affine inverse) scores *worse* than the verbatim
+notebook. The obvious reading — "the clamped solver is more robust" — is only a third right. Each
+rung below changes exactly one thing; f_w and f_l are comparable throughout because
+f_w = 1 − f_l − f_third whatever the third material is called (rows C–F decode the third material as
+collagen, so only their f_w and f_l may be compared to truth).
+
+| configuration | f_w R² | f_w RMSE | f_w bias | f_l R² |
+|---|---|---|---|---|
+| A theoretical W/L/P, affine | −1.717 | 0.1486 | −0.1444 | −0.270 |
+| B A but the water vertex → his | −1.802 | 0.1509 | −0.1479 | −0.300 |
+| C A but the third vertex → collagen | −0.845 | 0.1225 | −0.1169 | 0.568 |
+| D all three vertices → his | −0.612 | 0.1145 | −0.1101 | 0.643 |
+| **E D + the clamp (one triangle)** | **0.550** | **0.0605** | **−0.0530** | **0.920** |
+| F his full solver (5 triangles, 6 materials) | 0.549 | 0.0605 | −0.0530 | 0.920 |
+
+**E and F are identical to four decimals.** The four extra triangles, iodine, hydroxyapatite and the
+air rail contribute exactly nothing on this data. Nothing in his pipeline is missing from a plain
+three-material solve.
+
+**The gap is two accidents.** Endpoints (A→D) are worth ΔR² ≈ 1.1: his collagen vertex sits at only
+55.6% of the water→protein distance, which balances the two columns of G (138 and 220 HU, versus 138
+and 397 for the true protein vertex), dropping cond(G) from 16.9 to 8.1 and the amplification of a
+data-side HU offset from |df_w| = 0.099 to 0.085 per unit. Using the *wrong* material happens to
+condition the matrix better. Note row B: swapping only his water vertex makes things worse, so his
+water offset is not the compensating term.
+
+**The clamp (D→E) is the dominant term, ΔR² = 1.16, and it is a one-sided wall.**
+
+#### What the clamp actually does
+
+The constraint is f_l ≥ 0, f_p ≥ 0, f_l + f_p ≤ 1. The last one *is* f_w ≥ 0 — a wall at f_w = 0.
+The opposite wall at f_w = 1 is never reached, since true f_w spans only 0.034–0.425. Per-voxel noise
+is σ(f_w) ≈ 0.28, far larger than that whole range, so a large share of voxels lands past the wall
+and is pushed back to 0. **The wall can only push estimates up.** It therefore cancels a downward
+bias and does nothing at all to an upward one.
+
+To test that rather than assert it: start from the *calibrated* endpoints, where the decode is
+unbiased (bias −0.015), then inject a known HU offset of each sign and compare clamped against
+unclamped. The injected offset is the controlled variable; the real recon's offset is (−2.26, +0.51).
+
+| injected HU offset | unclamped bias / R² | clamped bias / R² | ΔR² |
+|---|---|---|---|
+| (0, 0) | −0.015 / 0.906 | +0.009 / 0.923 | +0.017 |
+| **(−3, +1)** — the real direction | −0.137 / −1.371 | −0.074 / 0.179 | **+1.550** |
+| (+3, −1) — mirrored | +0.107 / −0.480 | +0.106 / −0.434 | +0.046 |
+| (−6, +2) | −0.259 / −7.309 | −0.135 / −1.569 | +5.740 |
+| (+6, −2) | +0.229 / −5.527 | +0.209 / −4.443 | +1.084 |
+
+Read the bias columns. Pushed **down**, the clamp halves the bias (−0.137 → −0.074). Pushed **up**,
+the bias is untouched (+0.107 → +0.106) — the wall is simply not engaged. Hand-check it on one
+insert with true f_w = 0.10 and σ = 0.28: the fraction of the voxel distribution below zero is
+Φ(−0.10/0.28) = 36% unbiased, Φ(+0.04/0.28) = 56% under a −0.14 bias, Φ(−0.21/0.28) = 23% under a
++0.11 bias. More mass against the wall, more lift.
+
+The real reconstruction reads 2.26 HU *below* linear-mix theory at 70 keV (beam hardening in the FBP
+chain). A low HU₇₀ decodes as more lipid and less water, so f_w is biased **down** —
+`dm = (−2.26, +0.51) → df_w = −0.099`. That is the favourable direction, by coincidence of the
+scanner, not by design.
+
+At zero offset the clamp is still worth +0.017 R², which is genuine variance reduction. But of the
+1.16 R² separating rungs D and E, roughly 1.15 is the bias interaction and 0.017 is the variance.
+
+**So this is not a baseline worth matching.** On a chain whose recon HU ran the other way the clamp
+would buy 0.046 instead of 1.550. And once the endpoints are calibrated the bias is gone, so the
+clamp stops paying and only costs slope: 0.85 clamped versus 1.02 unclamped.
+
+The two methods are making opposite bets, not one considering more than the other: a constraint that
+bounds the damage without calibration, versus an unbiased estimator that requires one. The unclamped
+side has the same tool available — `decode_feas`'s Mahalanobis projection, kept as a diagnostic
+precisely because per-voxel projection costs slope 1.02 → 0.78.
+
+### The PCA step is inert — audited, not assumed
+
+The paper's Equations 4–6 are: mean-centre the N×2 voxel matrix; eigendecompose the covariance
+C = WΛWᵀ; project **both the voxels and the material-library vertices** with the same
+W ᵀ[· − μ̄]. Λ is defined as "the variance along each principal component direction" and then never
+appears again — there is no whitening, no scaling, no dimensionality reduction (2 energies → 2
+components).
+
+That makes the transform a rigid motion applied identically to the points and the triangles, so
+every downstream quantity is invariant: barycentric coordinates because they are ratios of signed
+areas (invariant under *any* invertible affine map — verified at 60-digit precision, agreement to
+2.5×10⁻⁶⁰), and centroid distances, edge distances and projection feet because an orthogonal W
+preserves Euclidean distance.
+
+Measured over 9 scans × 786,432 voxels × 6 materials × 12 transform and chunk-size variants — 108
+comparisons: **zero voxels differ by more than 10⁻¹⁰**, worst case 9.0×10⁻¹⁵, zero pass-index
+changes. Removing the PCA, replacing it with an arbitrary rotation, centring only, fitting the PCA
+on one slice and applying it to the volume, and changing chunk size from 1000 to 262144 are all
+equivalent to float64 rounding. Three adversarial lenses (tolerance algebra, code paths, scope) each
+failed to refute it; the knife-edge counterexamples they constructed are amplified rounding and do
+not occur in the data.
+
+The paper nevertheless credits the step with accuracy — "the demonstrated improvement can be
+attributed to the geometric reorientation achieved through PCA" (p. 13) — and with "PCA's implicit
+denoising" (p. 13). Note that in the Methods the numerical-stability claim is attributed to the
+**signed-area barycentric formulation** (Eqs. 7–8), not to PCA; the abstract and conclusion merge the
+two. No ablation of the PCA step is reported; Figure 1, a scatter plot, is the only evidence offered.
+
+A PCA *would* do work here if it whitened (divide each component by √λ) or reduced dimension — but
+whitening by the **data** covariance is still the wrong metric, since that covariance is dominated by
+the spread of tissue types rather than by noise. The noise-metric version of this idea is
+`decode_feas`'s Mahalanobis projection, which uses Σ estimated from residuals.
+
 ### The region standard deviations really are that large
 
 For the highest-water insert (`phys_circular_sim3` label 8, true f_w = 0.425, 1686 voxels), the
