@@ -146,19 +146,34 @@ fit inside it. But **fixing the library alone does not fix the method** — see 
 
 #### Why collagen and protein differ by a factor of two — they are not the same material
 
-Both numbers come from NIST; the tables do not disagree. What differs is what the label means.
-The paper computes its vertices from *the phantom rod compositions* ("the basis materials match the
-phantom rods exactly", §2.6) and describes the collagen basis as **muscle-like** (§3.1) — it is a
-hydrated tissue surrogate, not dry collagen. The paper's own discussion flags this, proposing to
-substitute "alternative protein surrogates" in future work.
+Both numbers come from NIST attenuation data; the tables do not disagree. What differs is the
+**density convention attached to the label**, and it is a documented one.
 
-Dry collagen would land almost exactly where this test set's protein does. In the Compton limit
-HU ≈ 1000·(ρ_e/ρ_e,water − 1), and dry collagen at ρ = 1.34–1.43 g/cm³ gives +282 to +369 HU,
-bracketing the +290 used here for Woodard & White protein at ρ = 1.35 g/cm³. If the vertex were
-literally collagen, the two would agree to within a few percent.
+The three basis materials of this test set, with the HU computed by `BasisSimulator` itself:
 
-The vertex it actually uses corresponds to ρ_eff ≈ 1.22 g/cm³ — dry collagen diluted to about 59%
-by volume with water. Geometrically it sits **55.6% of the way along the water → protein ray, only
+| material | ρ (g/cm³) | elemental mass fractions | Z/A | ρ_e / ρ_e,water | Z_eff (m=3.5) | HU 70 keV | HU 150 keV |
+|---|---|---|---|---|---|---|---|
+| water | 1.00 | H 0.1119, O 0.8881 | 0.55509 | 1.0000 | 7.51 | 0.00 | 0.00 |
+| lipid | 0.92 | H 0.1190, C 0.7720, O 0.1090 | 0.55821 | 0.9252 | 5.93 | −111.69 | −81.21 |
+| protein | 1.35 | H 0.0660, C 0.5340, N 0.1700, O 0.2200, S 0.0100 | 0.53219 | 1.2943 | 6.90 | +270.58 | +290.10 |
+
+Water and lipid are `XrayAttenuation.jl`'s `basis_water` / `basis_lipid`, lipid from Paternò 2020
+Table 1 (doi:10.1088/1361-6560/aba7d2). Protein is `protein_WW1986`, Woodard & White 1986, defined
+at `wlp_decomposition.jl:65`.
+
+The same library also carries `basis_collagen`: ρ = **1.26** g/cm³, H 0.0344, C 0.7140, N 0.1827,
+O 0.0689, which evaluates to **(+136.00, +166.49) HU** — matching the notebook's collagen vertex
+(135.30, 166.78) to within 1 HU. So the paper is not using a phantom-specific or hydrated rod; it is
+using the standard Paternò collagen basis. `XrayAttenuation`'s own source note explains the density:
+Paternò's 1.26 g/cm³ is an *in-tissue effective* density chosen so that a collagen + hydroxyapatite
+mixture reproduces measured dry-bone density (2.06 g/cm³), **not** the pure-crystalline 1.35.
+
+Splitting the gap: collagen at 1.26 has ρ_e/ρ_e,water = 1.1725; raised to 1.35 it would be 1.2564;
+W&W protein at 1.35 is 1.2943. So **69% of the difference is the density convention and 31% is
+composition** (collagen carries much less hydrogen and oxygen and more carbon). That choice is
+correct for the bone decomposition it was designed for, and wrong for a soft-tissue third vertex.
+
+Geometrically the collagen vertex sits **55.6% of the way along the water → protein ray, only
 4.1° off that ray**: right direction, a little over half the length. So the fraction it reports
 against that short vertex over-reads true protein by 1/0.556 ≈ 1.8×. Multiplying the recovered
 f_collagen by 0.556 — no refit, purely the vertex-length ratio — moves f_p from RMSE 0.052 / R²
