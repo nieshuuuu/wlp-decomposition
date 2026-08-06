@@ -336,6 +336,61 @@ cond(G) ≈ 14 that is not a small correction: the same script's sensitivity tab
 which is most of the physiological spread. Two anchors per energy fix gain and offset exactly, so
 the calibration burden is 4 numbers, not 18 — but it cannot be zero.
 
+### What the calibration actually fixes, and why a noise model cannot replace it
+
+`calibration_free_test.py`. The calibration corrects **the reconstruction's HU gain and zero**, not
+the material physics. Fitted on the 52 rods: recon = 0.9754 × theory − 2.68 HU at 70 keV and
+0.9592 × theory + 0.60 HU at 150 keV. The NIST endpoints are right; the FBP chain simply does not
+return theory HU, because beam hardening is not in the linear-mixing model.
+
+That error is **systematic**, and the split says so — 94% of the uncalibrated mean squared error is
+bias in every fraction:
+
+| | RMSE | bias | bias²/MSE | residual sd |
+|---|---|---|---|---|
+| f_w | 0.1486 | −0.1444 | 94% | 0.0351 |
+| f_l | 0.1114 | +0.1082 | 94% | 0.0266 |
+| f_p | 0.0373 | +0.0362 | 94% | 0.0089 |
+
+An empirical noise model describes the last column. It sets error bars, the σ_f TV weight and the
+Mahalanobis metric — all valuable, none of which moves a biased point estimate. **A noise model and a
+calibration fix orthogonal errors; the noise model cannot stand in for the calibration.**
+
+Two ways to get the correction without known compositions were tested and both fail here:
+
+**Air is not a free anchor in this data.** The background outside the phantom is out-of-FOV padding
+(it clips to −1024 HU), not physical air. On a real scan lung or room air is a genuine anchor, but it
+sits ~1000 HU from the soft-tissue range and beam hardening is not linear across that span, so a gain
+extrapolated from it is not trustworthy where it matters.
+
+**The feasibility constraint does not identify the offset.** Volume fractions cannot be negative, so
+in principle one could pick the HU offset that minimises the mean squared negative fraction — an
+objective that uses no ground truth at all. Measured:
+
+- *Per voxel*: 82% of soft-tissue voxels decode infeasible at zero offset and stay infeasible at
+  every offset tried, because σ(f_w) ≈ 0.28 dwarfs the simplex. The objective is flat to within 5%
+  over ±10 HU. No information.
+- *Pooled to region means* (noise mostly gone, 35% infeasible at zero offset): the objective is
+  smooth but **degenerate in two dimensions** — it runs down a diagonal valley to the edge of any
+  grid it is given, and the accuracy where it lands is *worse than doing nothing* (f_w R² −3.62
+  versus −1.72 uncalibrated).
+
+| offset | f_w RMSE | f_w R² |
+|---|---|---|
+| none (theoretical endpoints) | 0.1486 | −1.717 |
+| self-calibrated by feasibility | 0.1938 | −3.621 |
+| the true recon bias (−2.26, +0.51) | 0.0572 | 0.597 |
+| accuracy-optimal single offset (−19.5, −15.0) — needs truth | 0.0351 | 0.849 |
+
+Note the last row: the best single offset is **not** the true bias, and it scores better. A pure
+shift is the wrong model for an error that is gain *and* offset, which is exactly why the affine
+correction (4 numbers) beats the offset-only one (2 numbers) in the ladder above.
+
+**So the irreducible requirement is two points of known composition per energy — 4 numbers.** A
+patient scan does offer candidates (a blood pool for the zero, subcutaneous fat for the scale), and
+the 2-anchor rung above shows what that buys: f_w RMSE 0.062 against 0.149 with nothing, 0.035 with
+three anchors, 0.025 with the full 18-coefficient surface. Small, but it cannot be zero.
+
 ### Where the uncalibrated gap actually comes from — and why it is not a real advantage
 
 Both tables in this section come from `pca_mmd_clamp_attribution.py`.
