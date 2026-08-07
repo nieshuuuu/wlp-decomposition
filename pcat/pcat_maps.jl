@@ -37,6 +37,9 @@ end
 const LAMBDA = length(ARGS) >= 1 ? parse(Float64, ARGS[1]) : nothing
 const LAMTAG = LAMBDA === nothing ? "model" : string(LAMBDA)
 const TVITERS = Int(MODEL["tv"]["iters"]); const TVEPS = Float64(MODEL["tv"]["eps"])
+const PEN = wlp_tv_penalty()               # PCAT_TV_PENALTY; PCAT_TV_ITERS overrides TVITERS
+const PENTAG = PEN === :huber ? "" : "_$(PEN)"
+const PENNAME = PEN === :huber ? "coupled Huber-TV" : "L2 (quadratic gradient)"
 
 # ── grids + valid z ───────────────────────────────────────────────────────────────────
 stub = Dict{Int, Any}(Int(l) => BS.XA.Materials.water for l in unique(D.slab))
@@ -135,10 +138,10 @@ for (col, (s, name, GT, DE)) in enumerate(MATS)
 end
 CM.Label(fig[0, :],
     "PCAT decomposition: ground truth vs decoded map — slice z=$Z, " *
-    "$(round(PX_MM, digits=3)) mm/px, 1 mm slice, no iodine, poly2 + coupled Huber-TV (lambda=$LAMTAG)";
+    "$(round(PX_MM, digits=3)) mm/px, 1 mm slice, no iodine, poly2 + $PENNAME (lambda=$LAMTAG)";
     fontsize = 18, font = :bold)
-CM.save(joinpath(OUT, "pcat_maps_gt_vs_decoded_lam$(LAMTAG).png"), fig; px_per_unit = 2)
-println("figure -> ", joinpath(OUT, "pcat_maps_gt_vs_decoded_lam$(LAMTAG).png"))
+CM.save(joinpath(OUT, "pcat_maps_gt_vs_decoded_lam$(LAMTAG)$(PENTAG).png"), fig; px_per_unit = 2)
+println("figure -> ", joinpath(OUT, "pcat_maps_gt_vs_decoded_lam$(LAMTAG)$(PENTAG).png"))
 
 for (s, name, GT, DE) in MATS
     d = [DE[i] - GT[i] for i in eachindex(lab) if pcat[i] && !isnan(DE[i]) && !isnan(GT[i])]

@@ -112,17 +112,21 @@ function pcat_decoder(MODEL)
 end
 
 """
-    pcat_decode(H70, H150, MODEL) -> (FW, FL, FP)
+    pcat_decode(H70, H150, MODEL; λ, iters, penalty, eps) -> (FW, FL, FP)
 
 Per-slice poly2 decode, noise-weighted coupled Huber-TV on the lipid/protein pair, then one simplex
 projection. NaN wherever the soft HU gate rejects the voxel. This is the delivered reader; do not
 substitute a linear endpoint inversion (it is exact at truth HU and worse on real images, because
 poly2 is what carries the acquisition chain's differential bias).
+
+The kwargs forward to `wlp_tv!` for penalty/λ experiments (`pcat_penalty_sweep.jl`); `nothing`
+means the model card / env default. Slices are independent, so the z loop is threaded.
 """
-function pcat_decode(H70, H150, MODEL)
+function pcat_decode(H70, H150, MODEL; λ = nothing, iters = nothing, penalty = nothing,
+                     eps = nothing)
     d = pcat_decoder(MODEL)
     FW = fill(NaN, size(H70)); FL = fill(NaN, size(H70)); FP = fill(NaN, size(H70))
-    for z in axes(H70, 3)
+    Threads.@threads for z in axes(H70, 3)
         h70 = @view H70[:,:,z]; h150 = @view H150[:,:,z]
         rl = zeros(size(h70)); rp = zeros(size(h70))
         wl = zeros(size(h70)); wp = zeros(size(h70)); val = falses(size(h70))
@@ -133,7 +137,9 @@ function pcat_decode(H70, H150, MODEL)
             rl[i]=f0[2]; rp[i]=f0[3]; wl[i]=1/σ[2]^2; wp[i]=1/σ[3]^2; val[i]=true
         end
         tl, tp = wlp_tv!(rl, rp, wl, wp, val;
-                         λ = wlp_lambda_map(MODEL, rl, rp, val), iters = d.iters, eps = d.eps)
+                         λ = something(λ, wlp_lambda_map(MODEL, rl, rp, val)),
+                         iters = something(iters, d.iters), eps = something(eps, d.eps),
+                         penalty = penalty === nothing ? wlp_tv_penalty() : penalty)
         fwz = @view FW[:,:,z]; flz = @view FL[:,:,z]; fpz = @view FP[:,:,z]
         for i in eachindex(h70)
             val[i] || continue
