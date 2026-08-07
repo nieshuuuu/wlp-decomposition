@@ -45,7 +45,9 @@ two groups (healthy, diseased) — the numbers written into
   the radial coordinate. *(This is the load-bearing modelling assumption, and §11 shows it does
   almost no work at the fitted parameters.)*
 - **A2.** The tissue profile is smooth and monotone — a diffusion-like lipid gradient away from the
-  vessel — so three parameters suffice.
+  vessel — so three parameters suffice. *(The selected Gaussian family of §3 is this assumption
+  taken literally: it is the heat kernel, the profile of a wall-localized source spread by
+  diffusion.)*
 - **A3.** No vessel-wall term. The Oxford measurement is gated to `[-190, -30]` HU, so voxels
   contaminated by the `+43` HU wall were already excluded upstream; including a wall in the blur
   overshoots the clinical curve by about `18` HU at `r = 1–2` mm.
@@ -100,10 +102,26 @@ high-contrast interfaces in the same reconstruction gives FWHM `1.00–1.12` mm,
 
 ## §3. The tissue model — three knobs
 
-$$T(r;\,A,B,\tau) \;=\; A + B\,e^{-\max(r,0)/\tau}$$
+Two three-parameter families are fitted; the **selected** one (`PCAT_PROFILE_MODEL`, default
+`gauss`) feeds everything downstream, and the other is kept as the printed and plotted reference:
 
-`A` is the far-field asymptote, `A + B` the value at the wall surface, `τ` the decay length.
-`max(r,0)` continues the fat profile inward as a constant rather than adding a wall (A3).
+$$T_{\mathrm{gauss}}(r;\,A,B,s) \;=\; A + B\,e^{-\max(r,0)^2/(2s^2)}$$
+
+$$T_{\mathrm{exp}}(r;\,A,B,s) \;=\; A + B\,e^{-\max(r,0)/s}$$
+
+`A` is the far-field asymptote, `A + B` the value at the wall surface, `s` the width (Gaussian:
+inflection radius; exponential: decay length). `max(r,0)` continues the fat profile inward as a
+constant rather than adding a wall (A3).
+
+**Why the Gaussian is the default.** Its slope is zero at `r = 0` — the observed near-wall
+plateau — with the inflection at `r = s` and a tail that flattens toward `A`. An exponential's
+slope is *maximal* at the wall, so one decay length cannot be simultaneously plateau-like at the
+wall, fast mid-range, and flat far-field. The Gaussian is also the heat kernel — A2 taken
+literally. Measured on the clinical curves (§9): residual `0.47` vs `0.72` HU rms (healthy) and
+`0.58` vs `0.99` (diseased); the exponential's fitted far fields (`-98.6 / -128.1` HU) are
+extrapolations below every observed layer, where the Gaussian's are a nearly common, observed-range
+`-88.2 / -89.0` HU; and the diseased exponential `τ = 47.5` mm is `2.4×` the measurement window —
+within the window it has degenerated into a straight line.
 
 ## §4. Forward prediction at the measurement points
 
@@ -118,27 +136,29 @@ the residual (§9) reports honestly whether three parameters were enough.
 
 ## §5. The structural fact — linear in `(A, B)`
 
-Write `e_τ` for the vector `e_τ(r) = exp(-max(r,0)/τ)`. Then `T = A\mathbf{1} + B e_τ`, and because
-`W` is linear and `W\mathbf{1} = \mathbf{1}` (§1),
+Write `e_s` for the shape vector of the selected family — `e_s(r) = exp(-max(r,0)²/(2s²))`
+(gauss) or `exp(-max(r,0)/s)` (exp). Both families are linear in `(A, B)`, so everything in
+§5–§9 holds for either. Then `T = A\mathbf{1} + B e_s`, and because `W` is linear and
+`W\mathbf{1} = \mathbf{1}` (§1),
 
-$$W T \;=\; A\,W\mathbf{1} + B\,W e_\tau \;=\; A\,\mathbf{1} + B\,W e_\tau$$
+$$W T \;=\; A\,W\mathbf{1} + B\,W e_s \;=\; A\,\mathbf{1} + B\,W e_s$$
 
 Define the **only quantity that needs the expensive blur**:
 
-$$u_i(\tau) \;\equiv\; \big(W e_\tau\big)_{j(i)}, \qquad i = 1 \dots 20$$
+$$u_i(s) \;\equiv\; \big(W e_s\big)_{j(i)}, \qquad i = 1 \dots 20$$
 
 so that
 
-$$\hat y_i \;=\; A + B\,u_i(\tau)$$
+$$\hat y_i \;=\; A + B\,u_i(s)$$
 
-**Why this matters.** For fixed `τ` the model is a straight line in `(A, B)`. The original code
+**Why this matters.** For fixed `s` the model is a straight line in `(A, B)`. The original code
 searched all three on a grid — `51 × 71 × 80 = 289{,}680` blurs — and the diseased fit came back
 pinned at `A = -110.0`, the *first* value of `A ∈ -110 : 1 : -60`. That is a boundary of the search
 box, not a minimum. Solving `(A, B)` in closed form deletes both grids and the bug with them.
 
 ## §6. The objective
 
-$$\chi^2(A,B,\tau) \;=\; \sum_{i=1}^{20} w_i \big(A + B\,u_i(\tau) - y_i\big)^2, \qquad w_i = \frac{1}{s_i^{\,2}}$$
+$$\chi^2(A,B,s) \;=\; \sum_{i=1}^{20} w_i \big(A + B\,u_i(s) - y_i\big)^2, \qquad w_i = \frac{1}{s_i^{\,2}}$$
 
 **Why `1/s²`.** Inverse-variance weighting on the standard error of the cohort mean — the layers the
 published figure pins down tightest pull hardest. See A6 for what this does *not* mean.
@@ -157,34 +177,50 @@ $$\begin{pmatrix} S_0 & S_u \\ S_u & S_{uu} \end{pmatrix} \begin{pmatrix} A \\ B
 
 $$\Delta \;=\; S_0 S_{uu} - S_u^{\,2}$$
 
-$$A(\tau) \;=\; \frac{S_{uu}\,S_y - S_u\,S_{uy}}{\Delta}, \qquad B(\tau) \;=\; \frac{S_0\,S_{uy} - S_u\,S_y}{\Delta}$$
+$$A(s) \;=\; \frac{S_{uu}\,S_y - S_u\,S_{uy}}{\Delta}, \qquad B(s) \;=\; \frac{S_0\,S_{uy} - S_u\,S_y}{\Delta}$$
 
 `Δ` is a weighted variance of `u` and vanishes only if `u` is constant across the 20 layers, i.e.
-if that `τ` carries no shape at all. The script skips such a `τ` explicitly rather than dividing by
+if that `s` carries no shape at all. The script skips such an `s` explicitly rather than dividing by
 zero and letting a `NaN` fail the `<` comparison silently.
 
-## §9. `τ` by one-dimensional scan, with a boundary guard
+## §9. The scale by one-dimensional scan, with a boundary guard
 
-$$\hat\tau \;=\; \arg\min_{\tau \,\in\, \{0.5,\,1.0,\,\dots,\,120.0\}} \; \chi^2\big(A(\tau),\,B(\tau),\,\tau\big)$$
+$$\hat s \;=\; \arg\min_{s \,\in\, G} \; \chi^2\big(A(s),\,B(s),\,s\big), \qquad
+G_{\mathrm{gauss}} = \{0.25,\,0.5,\,\dots,\,80.0\}, \quad G_{\mathrm{exp}} = \{0.5,\,1.0,\,\dots,\,120.0\}$$
 
-then **assert** `0.5 < τ̂ < 120.0`. A fit sitting on either end of the grid is a boundary solution
-and must not reach the phantom silently — that is precisely how the old `A = -110.0` hid.
+then **assert** `ŝ` strictly interior to `G`. A fit sitting on either end of the grid is a boundary
+solution and must not reach the phantom silently — that is precisely how the old `A = -110.0` hid.
 
-Fitted values: healthy `(A, B, τ) = (-98.638, 24.989, 22.50)`, `χ² = 4.36`;
-diseased `(-127.639, 60.555, 47.00)`, `χ² = 11.68`. `fit_tissue` returns the raw `χ²_min`; the
-caller decides what to report.
+Fitted values (at `σ̂ = 1.000` mm), **selected Gaussian**:
+healthy `(A, B, s) = (-88.2, 12.6, 7.75)`, `χ² = 1.82`; diseased `(-89.0, 19.4, 9.00)`,
+`χ² = 3.55`. Exponential reference: healthy `(-98.6, 25.0, 22.50)`, `χ² = 4.37`; diseased
+`(-128.1, 61.0, 47.50)`, `χ² = 11.69`. *(Earlier revisions of this file quoted the exponential at
+`σ̂ = 1.05` mm — healthy identical, diseased `τ` one grid step lower at `47.00`; the shift is the
+refreshed `pcat_radial_profile.csv` behind §2, not a change to the fit.)* `fit_tissue` returns the
+raw `χ²_min`; the caller decides what to report.
 
 **Goodness of fit is reported as the residual standard deviation, not reduced chi-square:**
 
 $$s_{\mathrm{res}} \;=\; \sqrt{\frac{1}{\nu}\sum_i \big(y_i - T(d_i)\big)^2}, \qquad \nu = N - p = 17$$
 
-giving `0.72` HU (healthy) and `0.99` HU (diseased). Why not `χ²_ν` — see §9a.
+giving `0.47` HU (healthy) and `0.58` HU (diseased) for the Gaussian, against `0.72` and `0.99` HU
+for the exponential reference. By region of the curve (unweighted rms, HU):
+
+| band | gauss healthy | exp healthy | gauss diseased | exp diseased |
+|---|---|---|---|---|
+| plateau `1–5` mm | **0.74** | 1.02 | **0.85** | 1.22 |
+| mid `6–14` mm | **0.22** | 0.61 | **0.36** | 0.75 |
+| tail `15–20` mm | 0.31 | **0.18** | **0.39** | 0.84 |
+
+The Gaussian wins every band except the healthy tail (`0.31` vs `0.18` HU — both far under that
+band's `s_i`). Why not `χ²_ν` — see §9a.
 
 **Where the fit fails, and why it is not noise.** The largest residual in *both* arms is at the same
-layer, `d = 2` mm: `1.60` HU (healthy) and `2.08` HU (diseased), which against that layer's
-`s_i = 1.75` and `1.50` HU is `0.91` and `1.39` standard errors. Both are inside the error bars, but
-the coincidence of the worst point is structural, not statistical — it is **A2 being enforced**. The
-clinical curve is *non-monotone* over `d = 2–4` mm:
+layer, `d = 2` mm: `+1.40` HU (healthy) and `+1.58` HU (diseased), which against that layer's
+`s_i = 1.75` and `1.50` HU is `0.80` and `1.05` standard errors (the exponential deposited `0.91`
+and `1.39` there). Both are inside the error bars, but the coincidence of the worst point is
+structural, not statistical — it is **A2 being enforced**. The clinical curve is *non-monotone*
+over `d = 2–4` mm:
 
 | `d` (mm) | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
@@ -192,8 +228,10 @@ clinical curve is *non-monotone* over `d = 2–4` mm:
 | diseased HU | -69.21 | **-71.69** | -71.40 | -71.45 | -71.86 |
 
 HU *rises* from `d = 2` to `d = 4` (healthy) and from `d = 2` to `d = 3` (diseased). A monotone
-`A + B e^{-r/τ}` cannot produce a local minimum, so the fit necessarily cuts across it and the
-residual is deposited at `d = 2`. Two consequences:
+profile — either family; the centred Gaussian is monotone for `r ≥ 0` — cannot produce a local
+minimum, so the fit necessarily cuts across it and the residual is deposited at `d = 2`. A
+Gaussian *shifted* to a centre `r₀ > 0` could chase the bump, but that breaks A2 outright, and the
+bump is `~1` HU on a cohort mean whose per-patient spread is `10–18` HU (A6). Two consequences:
 
 - The near-wall layers are where the model is least trustworthy — and they are also where the
   prior is pulled furthest from the clinical answer (§16), for the same reason: both scale with
@@ -204,8 +242,11 @@ residual is deposited at `d = 2`. Two consequences:
 
 ### §9a. Why the diagonal reduced chi-square is not quotable here
 
-`χ²_ν` computes to `0.256` (healthy) and `0.687` (diseased). Both are far below 1, which normally
-means the error bars are too large. Three hypotheses were tested; only the third survives.
+`χ²_ν` computes to `0.107` (healthy) and `0.209` (diseased) for the selected Gaussian — `0.256`
+and `0.687` for the exponential reference. All are far below 1, which normally means the error
+bars are too large. Three hypotheses were tested (numerically under the exponential model; the
+argument is about the *data's* correlation structure and the free offset `A`, which both families
+share, so the conclusion transfers). Only the third survives.
 
 **H1 — the stated `s_i` are too large; use the digitization precision instead.** Rejected, and the
 sign is backwards. The digitization precision (`±0.25` HU, §15) is the error in *reading the bar off
@@ -262,7 +303,9 @@ which is what §7 says and is the check that the algebra in §8 was transcribed 
 
 ## §10. Tissue HU per layer
 
-$$H_i \;=\; T(d_i) \;=\; A + B\,e^{-d_i/\tau}$$
+$$H_i \;=\; T(d_i)$$
+
+with `T` the selected family of §3 at the fitted `(A, B, s)`.
 
 ## §11. How much did the blur actually do?
 
@@ -270,29 +313,34 @@ For a smooth `f`, a normalised Gaussian of width `σ` acts to second order as
 
 $$ (Wf)(r) \;\approx\; f(r) + \tfrac{1}{2}\sigma^2 f''(r) $$
 
-For the fitted model, `f'' = (B/\tau^2)\,e^{-r/\tau}`, so the blur's effect on the prediction is
+For the selected Gaussian profile, `f'' = (B/s^2)\,(r^2/s^2 - 1)\,e^{-r^2/(2s^2)}`, whose largest
+magnitude on `r ≥ 0` is `B/s²` at `r = 0`, so the blur's effect on the prediction is bounded by
 
-$$\big|\hat y - T\big| \;\approx\; \frac{\sigma^2}{2\tau^2}\,B\,e^{-r/\tau}$$
+$$\big|\hat y - T\big| \;\lesssim\; \frac{\sigma^2}{2s^2}\,B$$
 
-The scale-free factor is `σ²/(2τ²)`. At `σ = 1.05` mm and `τ = 22.5` mm that is
-`1.1025 / 1012.5 = 0.00109`, i.e. **0.11 %**. With `B = 25.0` HU the correction at `r = 1` mm is
+The scale-free factor is `σ²/(2s²)`. At `σ̂ = 1.000` mm this is `1/(2 × 7.75²) = 0.0083`
+(**0.83 %**, healthy) and `1/(2 × 9.00²) = 0.0062` (**0.62 %**, diseased) — roughly `7×` the
+exponential's `σ²/(2τ²) = 0.11 %`, because the Gaussian's curvature is concentrated at the scale
+`s < τ`. The bound in HU is `0.0083 × 12.6 = 0.10` HU and `0.0062 × 19.4 = 0.12` HU.
 
-$$\frac{1.05^2}{2 \times 22.5^2} \times 25.0 \times e^{-1/22.5} \;=\; 0.5513 \times 0.049383 \times 0.95653 \;=\; 0.026 \;\text{HU}$$
+**Consequences, verified numerically** by re-running the whole fit at `σ ∈ {0.45, 0.75, 1.05}` mm
+(the script prints this sensitivity block on every run):
 
-**Consequences, both verified numerically** by re-running the whole fit at both blur widths:
-
-1. Re-running the whole fit at the directly measured `σ = 0.45` mm shifts the recovered tissue HU by
-   at most **`0.034` HU** — `-74.736 → -74.765` at `d = 1` mm, `-88.365 → -88.363` at `d = 20` mm
-   (healthy; diseased is `0.034` and `0.0001`). The measured maximum lands right on the `0.026` HU
-   predicted above. `σ` is effectively inert here, so the wrong `σ` is harmless for this file.
-2. Since the forward blur changes the model by `≲ 0.03` HU while the clinical-to-tissue difference
-   reaches `2.1` HU, **the deliverable of this step is the three-parameter smoothing, not the
+1. The recovered tissue HU moves by at most **`0.187` HU** (healthy) and **`0.069` HU** (diseased)
+   across the full `σ` range — of which part is the `0.25` mm grid quantization of `ŝ` (healthy
+   hops `7.75 → 8.00` mm). That is within `2×` of the `0.10–0.12` HU bound above, and remains far
+   below the layer `s_i` (`1.0–1.75` HU) and the fit residual (`0.47–0.58` HU rms). **`σ̂` is still
+   effectively inert**, so the σ̂ ↔ profile circular dependency (§2 reads a previous acquisition's
+   radial profile) still does not need iterating — but note the margin is `~10×` now, not `~50×`;
+   re-check this section if the fitted `s` ever drops below `~3` mm.
+2. Since the forward blur changes the model by `≲ 0.1` HU while the clinical-to-tissue difference
+   reaches `1.6` HU, **the deliverable of this step is still the three-parameter smoothing, not the
    deconvolution.** What it removes is the clinical curve's non-monotone wiggle at `d = 2–5` mm —
    which sits inside the standard error of the mean, and far inside the per-patient spread (A6).
 
-The `≲ 0.03` HU bound fails only at `r = 0`, where `max(r,0)` puts a kink in `T` and the Taylor
-expansion above does not apply. That is why the largest measured discrepancy, `0.08` HU, is at
-`d = 1` mm — the layer adjacent to the kink.
+The Taylor bound fails only at `r = 0`, where `max(r,0)` puts a kink in `T` (for the Gaussian a
+kink in curvature only — the slope is already zero there, one more reason the near-wall behaviour
+is tamer than the exponential's).
 
 ## §12. HU is exactly barycentric
 
@@ -394,7 +442,8 @@ The order is **not** "fit HU, then look up the composition". It cannot be: §12 
 Something must supply it. But the fit itself lives entirely in HU space and never touches a
 composition — so the fit goes **first**, and the prior is applied **once**, to the HU we believe:
 
-    1.  chi-square fit of the exponential to the CLINICAL HU    [this file, §3-§10]
+    1.  chi-square fit of the selected profile (§3; Gaussian by default,
+        exponential kept as the reference) to the CLINICAL HU    [this file, §3-§10]
              -->  tissue HU  H_i        <-- pure HU space, no composition anywhere
 
     2.  Woodard-1986 adipose prior, importance-weighted at H_i  [this file, §13]
@@ -448,6 +497,14 @@ This procedure is **not** taken from a published method. It is a design step wri
 phantom: the parametric-forward-model-instead-of-inverse-filter idea is standard practice in
 ill-posed inversion, but the specific three-parameter profile (A2) and the self-consistency
 criterion of §0 are local choices made in `pcat/pcat_deconv_design.jl`.
+
+**Model revision 2026-08-07.** The selected profile family changed from the exponential decay to
+the Gaussian (§3), on the measured grounds in §3/§9: the exponential cannot produce the observed
+near-wall plateau (its slope is maximal at `r = 0`) and its diseased decay length sat at `2.4×`
+the measurement window. Any `oxford_deconvolved_composition.csv` or downstream acquisition from
+before that date carries the exponential-derived truth; the exponential remains available as
+`PCAT_PROFILE_MODEL=exp`, and the pre-swap artifacts are archived in
+`pcat/pcat_ct/archive_exp_20260807/`.
 
 The *inputs* have sources — the clinical FAI gradient is Oxford-style perivascular HU versus
 distance, the endpoints come from NIST triglyceride and Woodard & White 1986 protein, and the

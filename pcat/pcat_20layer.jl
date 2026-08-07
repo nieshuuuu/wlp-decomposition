@@ -44,8 +44,11 @@ const SHELL_MIN  = parse(Int, get(ENV, "PCAT_SHELL_MIN", string(SHELL_MIN_DEF)))
 const NMIN_STAT  = parse(Int, get(ENV, "PCAT_NMIN_STAT", string(NMIN_STAT_DEF)))
 const NMIN_TABLE = 30                      # below this a region is not even reported
 # Non-default settings write to their own filenames, so a sweep never clobbers the canonical run.
-const TAG = (ERODE, SHELL_MIN, NMIN_STAT) == (ERODE_DEF, SHELL_MIN_DEF, NMIN_STAT_DEF) ? "" :
-            "_e$(ERODE)_s$(SHELL_MIN)_n$(NMIN_STAT)"
+# The penalty/λ env knobs (wlp_tv.jl) are part of "settings" for that purpose.
+const PENTAG = (wlp_tv_penalty() === :huber ? "" : "_$(wlp_tv_penalty())") *
+               (haskey(ENV, "PCAT_TV_LAMBDA") ? "_lam" * replace(ENV["PCAT_TV_LAMBDA"], "." => "p") : "")
+const TAG = ((ERODE, SHELL_MIN, NMIN_STAT) == (ERODE_DEF, SHELL_MIN_DEF, NMIN_STAT_DEF) ? "" :
+             "_e$(ERODE)_s$(SHELL_MIN)_n$(NMIN_STAT)") * PENTAG
 const CW = Float64.(MODEL["poly2"]["cw"]); const CL = Float64.(MODEL["poly2"]["cl"])
 const CP = Float64.(MODEL["poly2"]["cp"])
 const GLO = Float64(MODEL["gate"]["soft_hu_lo"]); const GHI = Float64(MODEL["gate"]["soft_hu_hi"])
@@ -245,7 +248,9 @@ for (col,(s,nm,c)) in enumerate(((:w,"Water",CM.RGBf(.23,.46,.69)),
 end
 CM.Label(fig[0,:], "PCAT 20-layer analysis — MMD, geometric partial-volume avoidance " *
     "(erode $ERODE px = $(round(ERODE*PX_MM, digits=2)) mm); statistics over shells >= $SHELL_MIN " *
-    "with n_PV >= $NMIN_STAT; clinical FAI scored with the [$(Int(ADIPOSE_LO)), $(Int(ADIPOSE_HI))] HU gate";
+    "with n_PV >= $NMIN_STAT; clinical FAI scored with the [$(Int(ADIPOSE_LO)), $(Int(ADIPOSE_HI))] HU gate" *
+    (PENTAG == "" ? "" : "; penalty $(wlp_tv_penalty())" *
+     (haskey(ENV, "PCAT_TV_LAMBDA") ? ", λ = $(ENV["PCAT_TV_LAMBDA"])" : ""));
     fontsize=16, font=:bold)
 CM.save(joinpath(OUT,"pcat_20layer$(TAG).png"), fig; px_per_unit=2)
 println("\nfigure -> ", joinpath(OUT,"pcat_20layer$(TAG).png"))

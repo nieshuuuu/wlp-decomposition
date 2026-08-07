@@ -33,10 +33,31 @@ function wlp_sigma_f(hlo, hhi, model, decode)
     (f0, map(x -> sqrt(max(x, 1e-12)), v))
 end
 
+"""Penalty family for the smoothness term, from `PCAT_TV_PENALTY` (read at call time — the
+pcat_common.jl contract forbids include-time ENV). The half-quadratic neighbour weight is
+c = λ·φ′(g)/g: Huber φ gives c = λ/max(g,ε) (edge-preserving, the delivered reader); quadratic φ
+gives the CONSTANT c = λ, which turns the same sweep into an exact Jacobi solve of the linear
+system (W + λL)f = W·f₀ and drops the channel coupling. λ is NOT portable between families —
+flat-region Huber saturates at λ/ε, so a comparable L2 needs λ ~ O(λ_huber/ε)."""
+function wlp_tv_penalty()
+    p = Symbol(get(ENV, "PCAT_TV_PENALTY", "huber"))
+    p in (:huber, :l2) || error("PCAT_TV_PENALTY must be 'huber' or 'l2', got '$p'")
+    p
+end
+
+# Convergence diagnostic: max |Δf| over the FINAL sweep, accumulated across calls (one call per
+# slice). Reset before a decode, read after — 25 Jacobi sweeps is exact enough for Huber's
+# saturating weights but a loose solve for L2's linear system, and this is what says which.
+const TV_DMAX = Ref(0.0)
+const TV_DMAX_LOCK = ReentrantLock()
+wlp_tv_reset_dmax!() = (TV_DMAX[] = 0.0)
+
 """λ(f̂) map from the model card's `[tv.lambda_model]`: log₁₀λ affine in (f_l, f_p), evaluated at
 the raw decode clamped onto the simplex, log₁₀ clamped to the fitted range. Falls back to the
-scalar `[tv.lambda]` (the pre-model behaviour) when the card predates the model."""
+scalar `[tv.lambda]` (the pre-model behaviour) when the card predates the model.
+`PCAT_TV_LAMBDA` overrides everything — the variant knob for penalty/λ experiments."""
 function wlp_lambda_map(model, fl0, fp0, valid)
+    haskey(ENV, "PCAT_TV_LAMBDA") && return parse(Float64, ENV["PCAT_TV_LAMBDA"])
     tv = model["tv"]
     haskey(tv, "lambda_model") || return Float64(tv["lambda"])
     lm = tv["lambda_model"]
@@ -58,14 +79,20 @@ end
 
 `fl0`/`fp0` are the poly2 estimates, `wl`/`wp` the per-voxel weights 1/σ_f². `valid` marks
 decodable voxels. `λ` is a scalar or a per-voxel matrix (`wlp_lambda_map`). Returns the
-smoothed (f_l, f_p); f_w follows from the simplex closure.
+smoothed (f_l, f_p); f_w follows from the simplex closure. `penalty` selects the smoothness
+family (`wlp_tv_penalty`); `PCAT_TV_ITERS` overrides `iters` at runtime.
 """
-function wlp_tv!(fl0, fp0, wl, wp, valid; λ, iters = 25, eps = 0.04)
+function wlp_tv!(fl0, fp0, wl, wp, valid; λ, iters = 25, eps = 0.04,
+                 penalty::Symbol = wlp_tv_penalty())
+    iters = parse(Int, get(ENV, "PCAT_TV_ITERS", string(iters)))
     fl = copy(fl0); fp = copy(fp0)
     n, m = size(fl)
     nl = similar(fl); np = similar(fp)
-    for _ in 1:iters
+    l2 = penalty === :l2
+    dm = 0.0
+    for it in 1:iters
         copyto!(nl, fl); copyto!(np, fp)
+        last = it == iters
         @inbounds for j in 2:m-1, i in 2:n-1
             valid[i, j] || continue
             lam = λ isa AbstractArray ? Float64(λ[i, j]) : Float64(λ)
@@ -75,16 +102,26 @@ function wlp_tv!(fl0, fp0, wl, wp, valid; λ, iters = 25, eps = 0.04)
                 ii, jj = i + di, j + dj
                 valid[ii, jj] || continue
                 # coupled gradient magnitude over BOTH fractions — this is what makes the
-                # edge decision shared, so f_l and f_p keep a consistent boundary
-                g = sqrt((fl[i, j] - fl[ii, jj])^2 + (fp[i, j] - fp[ii, jj])^2)
-                c = lam / max(g, eps)
+                # edge decision shared, so f_l and f_p keep a consistent boundary. The L2
+                # branch has no edge decision, so g drops out and the channels decouple.
+                c = if l2
+                    lam
+                else
+                    g = sqrt((fl[i, j] - fl[ii, jj])^2 + (fp[i, j] - fp[ii, jj])^2)
+                    lam / max(g, eps)
+                end
                 numl += c * fl[ii, jj]; denl += c
                 nump += c * fp[ii, jj]; denp += c
             end
-            nl[i, j] = numl / denl
-            np[i, j] = nump / denp
+            v1 = numl / denl; v2 = nump / denp
+            last && (dm = max(dm, abs(v1 - fl[i, j]), abs(v2 - fp[i, j])))
+            nl[i, j] = v1
+            np[i, j] = v2
         end
         copyto!(fl, nl); copyto!(fp, np)
+    end
+    lock(TV_DMAX_LOCK) do
+        TV_DMAX[] = max(TV_DMAX[], dm)
     end
     (fl, fp)
 end

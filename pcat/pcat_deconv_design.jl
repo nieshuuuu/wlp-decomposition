@@ -151,19 +151,36 @@ fwhm = 2.3548 * σ̂
 # lipid gradient away from the vessel), parametrise it with three numbers, blur it, and fit the
 # BLURRED model to the clinical curve. No inverse filter, no ringing, and the residual reports
 # honestly whether three parameters were enough.
-#     tissue(r) = A + B*exp(-r/tau)      r > 0
+#
+# TWO shape families, both fitted, one selected (PCAT_PROFILE_MODEL = gauss|exp, default gauss):
+#     exp:    tissue(r) = A + B*exp(-r/s)          max slope AT the wall — no plateau
+#     gauss:  tissue(r) = A + B*exp(-r²/(2s²))     zero slope at r = 0 (plateau), inflection at
+#                                                  r = s, flat tail — and it is the heat kernel,
+#                                                  i.e. the profile of a wall-localized source
+#                                                  spread by diffusion, which is assumption A2.
 #     tissue(r) = HU_wall                r <= 0   (the wall the blur mixes in at small r)
+# The unselected family is still fitted and printed as the reference — the residual table below is
+# the evidence for the model choice, not an assertion.
 # NO WALL TERM in the forward model. The Oxford profile is gated to [-190,-30] HU, so voxels
 # contaminated by the +43 HU vessel wall read above -30 and were already excluded from the
 # clinical measurement being fitted. Including the wall in the blur made the re-blurred check
 # overshoot the clinical curve by ~18 HU at r = 1-2 mm. The fat profile is simply continued
 # inward instead, which is what the gated measurement effectively averages.
-function tissue_model(r, p)
-    A, B, τ = p
-    [A + B*exp(-max(ri, 0.0)/τ) for ri in r]
+const PROFILE_MODEL = let m = Symbol(get(ENV, "PCAT_PROFILE_MODEL", "gauss"))
+    m in (:exp, :gauss) || error("PCAT_PROFILE_MODEL must be 'exp' or 'gauss', got '$m'")
+    m
 end
-const TAU_GRID = 0.5:0.5:120.0
-function fit_tissue(d, hu, sem, σ)
+shape(ri, s, m) = m === :exp ? exp(-max(ri, 0.0)/s) : exp(-max(ri, 0.0)^2/(2s^2))
+mname(m) = m === :gauss ? "Gaussian" : "exponential decay"
+mformula(m) = m === :gauss ? "T(r) = A + B exp(-r^2/(2s^2))" : "T(r) = A + B exp(-r/s)"
+function tissue_model(r, p, m = PROFILE_MODEL)
+    A, B, s = p
+    [A + B*shape(ri, s, m) for ri in r]
+end
+const TAU_GRID = 0.5:0.5:120.0    # exp decay length τ (mm)
+const W_GRID = 0.25:0.25:80.0     # gauss width w (mm)
+scale_grid(m) = m === :exp ? TAU_GRID : W_GRID
+function fit_tissue(d, hu, sem, σ, m = PROFILE_MODEL)
     # A and B enter LINEARLY and blur1d is row-normalised, so blur(A + B*e) = A + B*blur(e): only τ
     # needs the O(n^2) blur, and (A,B) fall out of a 2x2 weighted least squares in closed form.
     # That deletes their grids, and with them the boundary bug that pinned the diseased fit at
@@ -172,8 +189,8 @@ function fit_tissue(d, hu, sem, σ)
     j = [argmin(abs.(rf .- di)) for di in d]
     w = 1 ./ sem .^ 2                # the CSV's own standard error of the mean, per layer
     best = nothing; bestc = Inf
-    for τ in TAU_GRID
-        u = blur1d([exp(-max(ri, 0.0)/τ) for ri in rf], rf, σ)[j]
+    for τ in scale_grid(m)
+        u = blur1d([shape(ri, τ, m) for ri in rf], rf, σ)[j]
         s0, su, suu = sum(w), sum(w .* u), sum(w .* u .^ 2)
         sy, suy = sum(w .* hu), sum(w .* u .* hu)
         det = s0 * suu - su^2
@@ -182,14 +199,15 @@ function fit_tissue(d, hu, sem, σ)
         c = sum(w .* (A .+ B .* u .- hu) .^ 2)
         c < bestc && (bestc = c; best = (A, B, τ))
     end
-    # τ is the only gridded parameter left. A fit sitting on either end is a boundary solution, not
-    # a minimum, and it must not reach the phantom silently — that is exactly how the old bug hid.
-    best === nothing && error("fit_tissue: no usable τ in TAU_GRID")
-    first(TAU_GRID) < best[3] < last(TAU_GRID) ||
-        error("fit_tissue: τ pinned at the grid edge ($(best[3]) mm) — widen TAU_GRID")
+    # The scale is the only gridded parameter left. A fit sitting on either end is a boundary
+    # solution, not a minimum, and it must not reach the phantom silently — that is exactly how
+    # the old bug hid.
+    best === nothing && error("fit_tissue: no usable scale in $(scale_grid(m)) for :$m")
+    first(scale_grid(m)) < best[3] < last(scale_grid(m)) ||
+        error("fit_tissue: :$m scale pinned at the grid edge ($(best[3]) mm) — widen the grid")
     # the defining property of the least-squares solution: the weighted residual is orthogonal to
     # both columns of the design matrix [1, u]. If the closed form above is wrong, this is what says so.
-    let u = blur1d([exp(-max(ri, 0.0)/best[3]) for ri in rf], rf, σ)[j],
+    let u = blur1d([shape(ri, best[3], m) for ri in rf], rf, σ)[j],
         res = w .* (best[1] .+ best[2] .* u .- hu)
         scale = sum(w) * maximum(abs, hu)
         (abs(sum(res)) < 1e-8 * scale && abs(sum(res .* u)) < 1e-8 * scale) ||
@@ -208,6 +226,9 @@ newcomp = Dict{Tuple{String,Int}, NTuple{3,Float64}}()
 newsd   = Dict{Tuple{String,Int}, NTuple{3,Float64}}()   # prior-conditional spread, for the bands
 fitpars = Dict{String, NTuple{3,Float64}}()   # the figure replots THESE; never refit it separately
 fitrms = Dict{String, Float64}()              # residual standard deviation, annotated on the figure
+const REF_MODEL = PROFILE_MODEL === :gauss ? :exp : :gauss
+refpars = Dict{String, NTuple{3,Float64}}()   # the UNSELECTED family — printed and drawn as the
+refrms = Dict{String, Float64}()              # reference so the model choice stays evidenced
 hu_gaps = Float64[]                           # |posterior mean's own HU - the HU it was given|
 for g in ("healthy","diseased")
     p = oxford[g]
@@ -222,8 +243,30 @@ for g in ("healthy","diseased")
     # alone and is not a goodness-of-fit number here. The rms residual assumes no independence.
     # Full argument, with the three hypotheses that were tested: docs/pcat_deconv_design_math.md §9.
     fitrms[g] = sqrt(sum((hu .- tis) .^ 2) / (length(d) - NPAR))
-    @printf("  %-9s fit A=%.1f B=%.1f tau=%.2f mm  (chi-square %.2f, residual %.2f HU rms on %d dof)\n",
-            g, pars..., chi2, fitrms[g], length(d) - NPAR)
+    (rpars, rchi2) = fit_tissue(d, hu, sem, σ̂, REF_MODEL)
+    rtis = tissue_model(d, rpars, REF_MODEL)
+    refpars[g] = rpars
+    refrms[g] = sqrt(sum((hu .- rtis) .^ 2) / (length(d) - NPAR))
+    @printf("  %-9s :%-5s fit A=%.1f B=%.1f s=%.2f mm  (chi-square %.2f, residual %.2f HU rms on %d dof)  <- SELECTED\n",
+            g, PROFILE_MODEL, pars..., chi2, fitrms[g], length(d) - NPAR)
+    @printf("  %-9s :%-5s fit A=%.1f B=%.1f s=%.2f mm  (chi-square %.2f, residual %.2f HU rms on %d dof)\n",
+            g, REF_MODEL, rpars..., rchi2, refrms[g], length(d) - NPAR)
+    # The model choice is about SHAPE, so the residual is reported where the shapes differ:
+    # the near-wall plateau, the mid decay, the far tail. Same unweighted rms as fitrms.
+    for (nm, sel) in (("plateau 1-5 mm", d .<= 5), ("mid 6-14 mm", 6 .<= d .<= 14),
+                      ("tail 15-20 mm", d .>= 15))
+        @printf("    %-15s rms  :%s %.2f HU   :%s %.2f HU\n", nm,
+                PROFILE_MODEL, sqrt(sum(abs2, (hu .- tis)[sel]) / count(sel)),
+                REF_MODEL,     sqrt(sum(abs2, (hu .- rtis)[sel]) / count(sel)))
+    end
+    # Point-spread sensitivity (math doc §11, re-measured for the selected family): the exponential
+    # showed ≤0.034 HU across σ ∈ [0.45, 1.05] (the σ²/2τ² inertness argument); a Gaussian scales as
+    # σ²/w², so the number is measured here rather than carried over.
+    for σx in (0.45, 0.75, 1.05)
+        (px, _) = fit_tissue(d, hu, sem, σx)
+        @printf("    σ-sensitivity σ=%.2f: A=%.1f B=%.1f s=%.2f, max|Δtissue| = %.3f HU\n",
+                σx, px..., maximum(abs.(tissue_model(d, px) .- tis)))
+    end
     for i in eachindex(d)
         # The prior runs HERE and only here — on the tissue HU, the value we actually believe.
         po = adipose_posterior(tis[i], sem[i])
@@ -239,7 +282,8 @@ end
 
 open(joinpath(OUT, "oxford_deconvolved_composition.csv"), "w") do io
     println(io, "# Oxford radial profile inverted to the TISSUE domain by forward-model fit")
-    println(io, "# (sigma = $(round(σ̂,digits=3)) mm, FWHM = $(round(fwhm,digits=3)) mm), so that")
+    println(io, "# (profile model :$(PROFILE_MODEL), $(mformula(PROFILE_MODEL));")
+    println(io, "# sigma = $(round(σ̂,digits=3)) mm, FWHM = $(round(fwhm,digits=3)) mm), so that")
     println(io, "# re-simulating blurs ONCE and the measurement returns to the clinical curve.")
     println(io, "# Composition = Woodard-1986 adipose prior applied ONCE, to the TISSUE HU (200k draws,")
     println(io, "# importance-weighted by a Gaussian likelihood at that layer's standard error of the mean).")
@@ -265,7 +309,7 @@ CM.lines!(ax1, collect(σs), costs; linewidth = 2.5, color = :black)
 CM.vlines!(ax1, σ̂; color = :red, linestyle = :dash)
 CM.text!(ax1, σ̂ + 0.05, maximum(costs)*0.85;
     text = "sigma = $(round(σ̂,digits=3)) mm\nFWHM = $(round(fwhm,digits=2)) mm", fontsize = 13)
-ax2 = CM.Axis(fig[1,2]; title = "Oxford profile: clinical vs exponential decay fitting",
+ax2 = CM.Axis(fig[1,2]; title = "Oxford profile: clinical vs $(mname(PROFILE_MODEL)) fitting",
     titlesize = 16, xlabel = "radial distance from the wall (mm)", ylabel = "HU")
 const RF = collect(-6.0:0.1:30.0)
 for (g, col) in (("healthy", CM.RGBf(.20,.45,.80)), ("diseased", CM.RGBf(.85,.20,.18)))
@@ -273,7 +317,10 @@ for (g, col) in (("healthy", CM.RGBf(.20,.45,.80)), ("diseased", CM.RGBf(.85,.20
     pars = fitpars[g]
     CM.lines!(ax2, d, hu; color = col, linewidth = 2.5, label = "$g — clinical")
     CM.lines!(ax2, d, tissue_model(d, pars); color = col, linewidth = 2,
-              linestyle = :dash, label = "$g — exponential decay fitting")
+              linestyle = :dash, label = "$g — $(mname(PROFILE_MODEL)) fitting")
+    # the unselected family, drawn faint with no legend entry — the annotation carries its numbers
+    CM.lines!(ax2, d, tissue_model(d, refpars[g], REF_MODEL); color = (col, 0.45),
+              linewidth = 1.4, linestyle = :dot)
     # The re-blurred curve is no longer drawn: it lands on the dashed line to within 0.03 HU, so it
     # was ink, not information. The closure claim it carried is kept as a printed number instead.
     bf = blur1d(tissue_model(RF, pars), RF, σ̂)
@@ -286,12 +333,13 @@ CM.axislegend(ax2; position = :rt, labelsize = 11, framevisible = true,
               backgroundcolor = (:white, 0.85), padding = (8, 8, 6, 6))
 # bottom-left is the other empty corner — the method and its goodness of fit go there
 CM.text!(ax2, 1.3, -84.0;
-    text = "chi-square fit of an exponential decay\n" *
-           "T(r) = A + B exp(-r/tau)\n" *
-           @sprintf("healthy    tau = %.1f mm,  residual %.2f HU rms",
+    text = "chi-square fit of a $(mname(PROFILE_MODEL)): $(mformula(PROFILE_MODEL))\n" *
+           @sprintf("healthy    s = %.1f mm,  residual %.2f HU rms",
                     fitpars["healthy"][3], fitrms["healthy"]) * "\n" *
-           @sprintf("diseased   tau = %.1f mm,  residual %.2f HU rms",
-                    fitpars["diseased"][3], fitrms["diseased"]),
+           @sprintf("diseased   s = %.1f mm,  residual %.2f HU rms",
+                    fitpars["diseased"][3], fitrms["diseased"]) * "\n" *
+           @sprintf("dotted: %s reference, residual %.2f / %.2f HU rms",
+                    mname(REF_MODEL), refrms["healthy"], refrms["diseased"]),
     fontsize = 11, align = (:left, :top))
 CM.save(joinpath(OUT, "pcat_deconv_design.png"), fig;
         px_per_unit = min(2.0, 2000 / maximum(fig.scene.viewport[].widths)))
