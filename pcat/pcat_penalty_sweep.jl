@@ -23,6 +23,7 @@ include(joinpath(@__DIR__, "pcat_common.jl"))
 const D = pcat_load(get(ENV, "PCAT_ACQ", "pcat_acq_shell.jls"))
 const MODEL = pcat_model()
 const L2_ITERS = 200
+const IT2 = 400                           # second-order families: damped Jacobi is slower still
 const ERODE_REF = 8                       # the canonical interior mask, recorded alongside
 
 m3 = pcat_label_grid(D)
@@ -75,19 +76,30 @@ end
 const SHIPPED = Float64(MODEL["tv"]["lambda"])
 const HUB_IT = Int(MODEL["tv"]["iters"])
 
-println("\ncoarse pass — huber (deployment iters = $HUB_IT), then l2 (iters = $L2_ITERS):")
-sweep!(:huber, [log10(SHIPPED)], HUB_IT)                    # the deployed baseline, always scored
-b_h = sweep!(:huber, collect(-0.5:0.25:2.5), HUB_IT)
-b_2 = sweep!(:l2, collect(0.0:0.5:4.0), L2_ITERS)
+# Four families. First order: :huber (deployment iters — what ships is what is scored) and :l2
+# (constant weight — exact linear system). Second order (:tv2 = Huber on second differences,
+# piecewise-affine prior; :l2_2nd = thin-plate-like quadratic): the null space contains linear
+# ramps, so heavy smoothing does not shrink the true radial gradient — the property first-order
+# penalties cannot have.
+const FAMS = ((pen = :huber,  grid = collect(-0.5:0.25:2.5), iters = HUB_IT),
+              (pen = :l2,     grid = collect(0.0:0.5:4.0),   iters = L2_ITERS),
+              (pen = :tv2,    grid = collect(0.0:0.5:4.0),   iters = IT2),
+              (pen = :l2_2nd, grid = collect(0.0:0.5:4.0),   iters = IT2))
 
-println("\nrefinement pass — one level around each coarse argmin:")
-b_h = sweep!(:huber, collect(log10(b_h) - 0.375:0.125:log10(b_h) + 0.375), HUB_IT)
-b_2 = sweep!(:l2, collect(log10(b_2) - 0.375:0.125:log10(b_2) + 0.375), L2_ITERS)
+println("\ncoarse + refinement passes (huber iters = $HUB_IT, l2 = $L2_ITERS, second order = $IT2):")
+sweep!(:huber, [log10(SHIPPED)], HUB_IT)                    # the deployed baseline, always scored
+best = Dict{Symbol, Float64}()
+for f in FAMS
+    b = sweep!(f.pen, f.grid, f.iters)
+    best[f.pen] = sweep!(f.pen, collect(log10(b) - 0.375:0.125:log10(b) + 0.375), f.iters)
+end
 
 println("\n", "="^100)
-@printf("oracle huber λ = %.3f (obj %.4f) | oracle l2 λ = %.1f (obj %.4f) | shipped huber λ = %.2f (obj %.4f)\n",
-        b_h, objs[(:huber, b_h)], b_2, objs[(:l2, b_2)], SHIPPED,
-        objs[(:huber, round(SHIPPED, sigdigits = 4))])
+@printf("shipped huber λ = %.2f (obj %.4f)\n", SHIPPED, objs[(:huber, round(SHIPPED, sigdigits = 4))])
+for f in FAMS
+    b = best[f.pen]
+    @printf("oracle %-7s λ = %10.3f  (obj %.4f)\n", f.pen, b, objs[(f.pen, b)])
+end
 
 open(joinpath(OUT, "pcat_penalty_sweep.csv"), "w") do io
     println(io, "penalty,lambda,iters,dmax,rmse_w_e0,rmse_l_e0,rmse_p_e0,rmse_w_e8,rmse_l_e8,rmse_p_e8,n_e0,n_e8")
@@ -99,25 +111,27 @@ end
 println("csv -> ", joinpath(OUT, "pcat_penalty_sweep.csv"))
 
 fig = CM.Figure(size = (1500, 460))
-COLP = Dict(:huber => CM.RGBf(.20, .45, .80), :l2 => CM.RGBf(.90, .60, .10))
+COLP = Dict(:huber => CM.RGBf(.20, .45, .80), :l2 => CM.RGBf(.90, .60, .10),
+            :tv2 => CM.RGBf(.20, .60, .30), :l2_2nd => CM.RGBf(.55, .30, .70))
 for (col, (s0, s8, nm)) in enumerate(((:rmse_w0, :rmse_w8, "Water"),
                                       (:rmse_l0, :rmse_l8, "Lipid"),
                                       (:rmse_p0, :rmse_p8, "Protein")))
     ax = CM.Axis(fig[1, col]; title = nm, titlesize = 16, xscale = log10,
         xlabel = "λ", ylabel = col == 1 ? "per-voxel RMSE vs ground truth (fraction)" : "")
-    for pen in (:huber, :l2)
-        rr = sort([r for r in rows if r.penalty === pen]; by = r -> r.lambda)
+    for f in FAMS
+        rr = sort([r for r in rows if r.penalty === f.pen]; by = r -> r.lambda)
         CM.scatterlines!(ax, [r.lambda for r in rr], [r[s0] for r in rr];
-                         color = COLP[pen], markersize = 7, label = "$pen — erode 0")
+                         color = COLP[f.pen], markersize = 7, label = "$(f.pen) — erode 0")
         CM.scatterlines!(ax, [r.lambda for r in rr], [r[s8] for r in rr];
-                         color = COLP[pen], markersize = 7, linestyle = :dash,
-                         label = "$pen — erode $ERODE_REF")
+                         color = COLP[f.pen], markersize = 7, linestyle = :dash,
+                         label = "$(f.pen) — erode $ERODE_REF")
     end
     CM.vlines!(ax, [SHIPPED]; color = :gray55, linestyle = :dot)
-    col == 3 && CM.axislegend(ax; position = :rt, framevisible = false, labelsize = 10)
+    col == 3 && CM.axislegend(ax; position = :rt, framevisible = false, labelsize = 9)
 end
 CM.Label(fig[0, :], "penalty-class λ sweep — per-voxel RMSE vs phantom truth over gt-labelled fat, " *
-    "valid z; huber at deployment iters = $HUB_IT, l2 at iters = $L2_ITERS; dotted line = shipped λ";
+    "valid z; first order (huber $HUB_IT / l2 $L2_ITERS iters) vs second order (tv2, l2_2nd — " *
+    "piecewise-affine prior, $IT2 damped-Jacobi iters); dotted line = shipped λ";
     fontsize = 15, font = :bold)
 CM.save(joinpath(OUT, "pcat_penalty_sweep.png"), fig; px_per_unit = 2)
 println("figure -> ", joinpath(OUT, "pcat_penalty_sweep.png"))
