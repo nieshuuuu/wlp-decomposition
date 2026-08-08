@@ -267,6 +267,30 @@ for g in ("healthy","diseased")
         @printf("    σ-sensitivity σ=%.2f: A=%.1f B=%.1f s=%.2f, max|Δtissue| = %.3f HU\n",
                 σx, px..., maximum(abs.(tissue_model(d, px) .- tis)))
     end
+    # DIAGNOSTIC ONLY — can a shifted centre chase the non-monotone d = 2 mm dip? Four knobs
+    # (A, B, s, r0), still linear in (A, B); brute grid over (s, r0). Not selectable as the
+    # phantom model: the dip is ~1 HU on a cohort mean whose per-patient spread is 10-18 HU
+    # (A6), and a shifted-centre profile RISES toward r0, which fights the observed maximum at
+    # d = 1. This block closes that question with a number instead of an argument.
+    let rf = collect(-6.0:0.1:30.0), j = [argmin(abs.(rf .- di)) for di in d], w = 1 ./ sem .^ 2
+        best4 = nothing; bestc4 = Inf
+        for r0 in 0.0:0.25:6.0, s in W_GRID
+            u = blur1d([exp(-(max(ri, 0.0) - r0)^2/(2s^2)) for ri in rf], rf, σ̂)[j]
+            s0v, su, suu = sum(w), sum(w .* u), sum(w .* u .^ 2)
+            sy, suy = sum(w .* hu), sum(w .* u .* hu)
+            det = s0v * suu - su^2
+            abs(det) < 1e-12 && continue
+            Av = (suu * sy - su * suy) / det; Bv = (s0v * suy - su * sy) / det
+            c = sum(w .* (Av .+ Bv .* u .- hu) .^ 2)
+            c < bestc4 && (bestc4 = c; best4 = (Av, Bv, s, r0))
+        end
+        A4, B4, s4, r04 = best4
+        t4 = [A4 + B4 * exp(-(max(di, 0.0) - r04)^2/(2s4^2)) for di in d]
+        @printf("    shifted-centre diagnostic: A=%.1f B=%.1f s=%.2f r0=%.2f  chi2 %.2f (centred %.2f), residual %.2f HU rms on %d dof\n",
+                A4, B4, s4, r04, bestc4, chi2, sqrt(sum((hu .- t4) .^ 2) / (length(d) - 4)), length(d) - 4)
+        @printf("    residuals d=1..4 (model − clinical): centred %+.2f/%+.2f/%+.2f/%+.2f   shifted %+.2f/%+.2f/%+.2f/%+.2f HU\n",
+                (tis[1:4] .- hu[1:4])..., (t4[1:4] .- hu[1:4])...)
+    end
     for i in eachindex(d)
         # The prior runs HERE and only here — on the tissue HU, the value we actually believe.
         po = adipose_posterior(tis[i], sem[i])

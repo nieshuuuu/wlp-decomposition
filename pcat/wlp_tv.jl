@@ -41,7 +41,8 @@ system (W + λL)f = W·f₀ and drops the channel coupling. λ is NOT portable b
 flat-region Huber saturates at λ/ε, so a comparable L2 needs λ ~ O(λ_huber/ε)."""
 function wlp_tv_penalty()
     p = Symbol(get(ENV, "PCAT_TV_PENALTY", "huber"))
-    p in (:huber, :l2) || error("PCAT_TV_PENALTY must be 'huber' or 'l2', got '$p'")
+    p in (:huber, :l2, :tv2, :l2_2nd) ||
+        error("PCAT_TV_PENALTY must be huber | l2 | tv2 | l2_2nd, got '$p'")
     p
 end
 
@@ -89,6 +90,8 @@ function wlp_tv!(fl0, fp0, wl, wp, valid; λ, iters = 25, eps = 0.04,
     n, m = size(fl)
     nl = similar(fl); np = similar(fp)
     l2 = penalty === :l2
+    second = penalty === :tv2 || penalty === :l2_2nd
+    c2const = penalty === :l2_2nd
     dm = 0.0
     for it in 1:iters
         copyto!(nl, fl); copyto!(np, fp)
@@ -98,22 +101,72 @@ function wlp_tv!(fl0, fp0, wl, wp, valid; λ, iters = 25, eps = 0.04,
             lam = λ isa AbstractArray ? Float64(λ[i, j]) : Float64(λ)
             numl = wl[i, j] * fl0[i, j]; nump = wp[i, j] * fp0[i, j]
             denl = wl[i, j];             denp = wp[i, j]
-            for (di, dj) in ((-1, 0), (1, 0), (0, -1), (0, 1))
-                ii, jj = i + di, j + dj
-                valid[ii, jj] || continue
-                # coupled gradient magnitude over BOTH fractions — this is what makes the
-                # edge decision shared, so f_l and f_p keep a consistent boundary. The L2
-                # branch has no edge decision, so g drops out and the channels decouple.
-                c = if l2
-                    lam
-                else
-                    g = sqrt((fl[i, j] - fl[ii, jj])^2 + (fp[i, j] - fp[ii, jj])^2)
-                    lam / max(g, eps)
+            if second
+                # Second-difference cliques t = f[q−1] − 2f[q] + f[q+1] along each in-plane
+                # axis: the prior is piecewise-AFFINE, so a linear ramp is in the penalty's
+                # null space — heavy smoothing does not shrink the true radial gradient the
+                # way any first-order penalty does. :tv2 couples the channels through
+                # c = λ/max(‖t‖,ε) (sparse curvature ⇒ piecewise-linear maps); :l2_2nd is
+                # the constant-weight quadratic (thin-plate-like, exact linear solve).
+                # A voxel appears in three cliques per axis: centred on it (coefficient −2)
+                # and as an end of the cliques centred one step either side (+1); the Jacobi
+                # update below is the per-voxel stationarity with neighbours frozen.
+                for (di, dj) in ((1, 0), (0, 1))
+                    ip, jp = i - di, j - dj; iq, jq = i + di, j + dj
+                    if valid[ip, jp] && valid[iq, jq]
+                        tl2 = fl[ip, jp] - 2fl[i, j] + fl[iq, jq]
+                        tp2 = fp[ip, jp] - 2fp[i, j] + fp[iq, jq]
+                        c = c2const ? lam : lam / max(sqrt(tl2^2 + tp2^2), eps)
+                        denl += 4c; denp += 4c
+                        numl += 2c * (fl[ip, jp] + fl[iq, jq])
+                        nump += 2c * (fp[ip, jp] + fp[iq, jq])
+                    end
+                    ir, jr = i - 2di, j - 2dj
+                    if ir >= 1 && jr >= 1 && valid[ir, jr] && valid[ip, jp]
+                        tl2 = fl[ir, jr] - 2fl[ip, jp] + fl[i, j]
+                        tp2 = fp[ir, jr] - 2fp[ip, jp] + fp[i, j]
+                        c = c2const ? lam : lam / max(sqrt(tl2^2 + tp2^2), eps)
+                        denl += c; denp += c
+                        numl += c * (2fl[ip, jp] - fl[ir, jr])
+                        nump += c * (2fp[ip, jp] - fp[ir, jr])
+                    end
+                    is, js = i + 2di, j + 2dj
+                    if is <= n && js <= m && valid[iq, jq] && valid[is, js]
+                        tl2 = fl[i, j] - 2fl[iq, jq] + fl[is, js]
+                        tp2 = fp[i, j] - 2fp[iq, jq] + fp[is, js]
+                        c = c2const ? lam : lam / max(sqrt(tl2^2 + tp2^2), eps)
+                        denl += c; denp += c
+                        numl += c * (2fl[iq, jq] - fl[is, js])
+                        nump += c * (2fp[iq, jq] - fp[is, js])
+                    end
                 end
-                numl += c * fl[ii, jj]; denl += c
-                nump += c * fp[ii, jj]; denp += c
+            else
+                for (di, dj) in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                    ii, jj = i + di, j + dj
+                    valid[ii, jj] || continue
+                    # coupled gradient magnitude over BOTH fractions — this is what makes the
+                    # edge decision shared, so f_l and f_p keep a consistent boundary. The L2
+                    # branch has no edge decision, so g drops out and the channels decouple.
+                    c = if l2
+                        lam
+                    else
+                        g = sqrt((fl[i, j] - fl[ii, jj])^2 + (fp[i, j] - fp[ii, jj])^2)
+                        lam / max(g, eps)
+                    end
+                    numl += c * fl[ii, jj]; denl += c
+                    nump += c * fp[ii, jj]; denp += c
+                end
             end
             v1 = numl / denl; v2 = nump / denp
+            if second
+                # damped Jacobi: the bare fourth-order iteration diverges (per axis the
+                # stencil row sum of off-diagonals is 10c against a 6c diagonal, spectral
+                # radius 5/3 when the data weight is small). ω < 0.75 restores convergence.
+                # ponytail: escalate to CG if dmax stalls at the λ that matters.
+                ω = 0.6
+                v1 = ω * v1 + (1 - ω) * fl[i, j]
+                v2 = ω * v2 + (1 - ω) * fp[i, j]
+            end
             last && (dm = max(dm, abs(v1 - fl[i, j]), abs(v2 - fp[i, j])))
             nl[i, j] = v1
             np[i, j] = v2
