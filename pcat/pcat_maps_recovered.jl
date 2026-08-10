@@ -35,6 +35,22 @@ isfat(l) = (40 <= l <= 75) || (88 <= l <= 127)
 dec = pcat_decoder(MODEL)
 gtw = fill(NaN, size(lab)); gtl = fill(NaN, size(lab)); gtp = fill(NaN, size(lab))
 dew = fill(NaN, size(lab)); del = fill(NaN, size(lab)); dep = fill(NaN, size(lab))
+# full-field context: the delivered reader (poly2 + coupled Huber-TV), exactly as pcat_maps.jl —
+# the difference recovery is only defined on the fat, and its difference is ~0 elsewhere
+rl = zeros(size(lab)); rp = zeros(size(lab))
+wl = zeros(size(lab)); wp = zeros(size(lab)); val = falses(size(lab))
+for i in eachindex(lab)
+    (dec.glo <= hlo[i] <= dec.ghi) || continue
+    f0, σ = wlp_sigma_f(hlo[i], hhi[i], MODEL, dec.raw)
+    any(isnan, f0) && continue
+    rl[i] = f0[2]; rp[i] = f0[3]; wl[i] = 1/σ[2]^2; wp[i] = 1/σ[3]^2; val[i] = true
+end
+tl, tp = wlp_tv!(rl, rp, wl, wp, val; λ = wlp_lambda_map(MODEL, rl, rp, val),
+                 iters = dec.iters, eps = dec.eps)
+for i in eachindex(lab)
+    val[i] && ((dew[i], del[i], dep[i]) = wlp_simplex(tl[i], tp[i]))
+end
+# fat voxels: the uniform-fat difference recovery replaces the reader
 for i in eachindex(lab)
     l = Int(lab[i])
     haskey(D.gt, l) && ((gtw[i], gtl[i], gtp[i]) = D.gt[l])
@@ -66,7 +82,7 @@ for (col, (s, name, GT, DE)) in enumerate(MATS)
     CM.heatmap!(ax1, disp(crop(GT)); colormap = :jet, colorrange = (lo, hi), nan_color = :transparent)
     CM.hidedecorations!(ax1)
     ax2 = CM.Axis(fig[2, col]; aspect = CM.DataAspect(),
-        title = "recovered $name (70/150 keV)", titlesize = 15)
+        title = "recovered $name (70/150 keV)\nfat = difference recovery; elsewhere = poly2+TV reader", titlesize = 15)
     hm = CM.heatmap!(ax2, disp(crop(DE)); colormap = :jet, colorrange = (lo, hi), nan_color = :black)
     CM.hidedecorations!(ax2)
     CM.Colorbar(fig[4, col], hm; vertical = false, height = 11, label = "volume fraction")
@@ -75,11 +91,11 @@ for (col, (s, name, GT, DE)) in enumerate(MATS)
         (pcat[i] && !isnan(DE[i]) && !isnan(GT[i])) && (dif[i] = DE[i] - GT[i])
     end
     ax3 = CM.Axis(fig[3, col]; aspect = CM.DataAspect(),
-        title = "recovered − truth, PCAT only\nmean $(round(100*mean(filter(!isnan, dif)), digits=1)) %",
+        title = "recovered − truth, PCAT only (±0.02, clipped)\nmean $(round(100*mean(filter(!isnan, dif)), digits=2)) %",
         titlesize = 15)
     CM.heatmap!(ax3, disp(crop(gtw) .* 0 .+ 0.0); colormap = [CM.RGBf(.15,.15,.15)], colorrange = (0,1))
-    hd = CM.heatmap!(ax3, disp(crop(dif)); colormap = :balance, colorrange = (-0.4, 0.4),
-                     nan_color = :transparent)
+    hd = CM.heatmap!(ax3, disp(crop(dif)); colormap = :balance, colorrange = (-0.02, 0.02),
+                     nan_color = :transparent)   # out-of-range saturates at the end colours
     CM.hidedecorations!(ax3)
     col == 3 && CM.Colorbar(fig[3, 4], hd; label = "recovered − truth", width = 12)
 end
