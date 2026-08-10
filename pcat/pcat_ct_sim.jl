@@ -45,9 +45,11 @@ const WALL0, LUM0 = 40 + 6K, 46 + 6K          # 76, 82
 # reproduces the clinical curve. Produced by pcat_deconv_design.jl. Set PCAT_USE_CLINICAL=1 to
 # fall back to the raw clinical CSV for comparison.
 const USE_CLINICAL = get(ENV, "PCAT_USE_CLINICAL", "0") == "1"
+# PCAT_COMPOSITION_CSV / PCAT_SIM_CACHE: calibration-phantom variants (e.g. the uniform-fat
+# reference acquisition for the difference estimator) — same chain, same seed, different truth.
 const CSV = USE_CLINICAL ?
     "/Volumes/Molloilab/Shu Nie/water-lipid-protein/oxford_wlp_composition.csv" :
-    joinpath(@__DIR__, "pcat_ct", "oxford_deconvolved_composition.csv")
+    get(ENV, "PCAT_COMPOSITION_CSV", joinpath(@__DIR__, "pcat_ct", "oxford_deconvolved_composition.csv"))
 const VESSEL_GROUP = Dict("rca1" => "healthy", "lcx" => "healthy", "lad1" => "healthy",
                           "lad2" => "diseased", "rca2" => "diseased", "lad3" => "diseased")
 
@@ -221,7 +223,8 @@ function run_acq(pg; views = 984, collimation = 40.0, seed = 1234, zmed = 1)
 end
 
 # ══ STAGE: simulate ═══════════════════════════════════════════════════════════════════
-const SIMCACHE = joinpath(OUT, USE_CLINICAL ? "pcat_acq.jls" : "pcat_acq_shell.jls")
+const SIMCACHE = joinpath(OUT, get(ENV, "PCAT_SIM_CACHE",
+                                   USE_CLINICAL ? "pcat_acq.jls" : "pcat_acq_shell.jls"))
 if STAGE in ("all", "sim") || !isfile(SIMCACHE)
     @info "building phantom + materials (no iodine; " * (USE_CLINICAL ? "CLINICAL" : "TISSUE-domain") * " WLP subrings from $(basename(CSV)))"
     ph = load_phantom_slab()

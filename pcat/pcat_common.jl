@@ -51,12 +51,13 @@ end
 huof(m, E) = (mw = BS.compute_μ_at_energy(WM, E); 1000*(BS.compute_μ_at_energy(m,E)-mw)/mw)
 pcat_truth_hu(D, E = 70.0) = Dict(l => huof(wlpmat(f...), E) for (l,f) in D.gt)
 
-# ── label grid on the recon lattice ──────────────────────────────────────────────────
-function pcat_label_grid(D)
+# ── label grid on the recon lattice (or any lattice over the same FOV — supersampling) ──
+function pcat_label_grid_at(D, dims)
     stub = Dict{Int,Any}(Int(l) => BS.XA.Materials.water for l in unique(D.slab))
     BS.resample_to_recon(BS.Phantom(D.slab, stub, (VOXMM/10, VOXMM/10, VOXMM/10)),
-                         D.geom, (RECON_N, RECON_N, RECON_NZ); method = :nearest)
+                         D.geom, dims; method = :nearest)
 end
+pcat_label_grid(D) = pcat_label_grid_at(D, (RECON_N, RECON_N, RECON_NZ))
 
 """
     pcat_slab_z_of_recon(D) -> Vector{Int}
@@ -193,6 +194,108 @@ function pcat_fat_erode(lab, n::Int)
     out = falses(size(allfat))
     for z in axes(allfat, 3); out[:,:,z] = erode2(BitMatrix(allfat[:,:,z]), n); end
     (mask = out, n_before = count(allfat), n_after = count(out))
+end
+
+# ── shared field utilities (3rd consumer rule: radial-profile / GTM / Fourier-feature) ──
+"Non-fat label groups with their materials — the label -> material table."
+pcat_nonfat_regions() = [
+    ("air", l -> l == 0, BS.XA.Materials.air),
+    ("soft", l -> l == 1, BS.XA.Materials.softtissue),
+    ("cartilage", l -> l == 2, BS.XA.Materials.cartilage),
+    ("bone", l -> l in (3, 5, 8, 9), BS.XA.Materials.corticalbone),
+    ("muscle", l -> l == 4, BS.XA.Materials.muscle),
+    ("lung", l -> l == 6, BS.XA.Materials.lung),
+    ("liver", l -> l == 10, BS.XA.Materials.liver),
+    ("kidney", l -> l == 11, BS.XA.Materials.kidney),
+    ("spleen", l -> l == 12, BS.XA.Materials.spleen),
+    ("myocardium", l -> 15 <= l <= 18, BS.XA.Materials.heart),
+    ("blood", l -> (19 <= l <= 22) || l == 28, BS.XA.Materials.wholeblood),
+    ("adipose29", l -> l == 29, BS.XA.Materials.adipose),
+    ("wall", l -> 76 <= l <= 81, BS.XA.Materials.muscle),
+    ("lumen", l -> 82 <= l <= 87, BS.XA.Materials.wholeblood)]
+
+pcat_gauss1d(σpx) = σpx <= 1e-6 ? [1.0] :
+    (r = ceil(Int, 4σpx); k = [exp(-0.5 * (x / σpx)^2) for x in -r:r]; k ./ sum(k))
+"In-place 1-D convolution of `src` along axis `ax` into `dst` (zero boundary)."
+function pcat_conv_axis!(dst, src, k, ax)
+    r = (length(k) - 1) ÷ 2
+    n = size(src, ax)
+    fill!(dst, 0.0)
+    for (o, kv) in zip(-r:r, k)
+        kv == 0 && continue
+        lo = max(1, 1 - o); hi = min(n, n - o)
+        if ax == 1
+            @views dst[lo:hi, :, :] .+= kv .* src[lo+o:hi+o, :, :]
+        elseif ax == 2
+            @views dst[:, lo:hi, :] .+= kv .* src[:, lo+o:hi+o, :]
+        else
+            @views dst[:, :, lo:hi] .+= kv .* src[:, :, lo+o:hi+o]
+        end
+    end
+    dst
+end
+"Separable Gaussian blur, σ in mm, grid spacings (PX_MM, PX_MM, DZ_MM)."
+function pcat_blur3(A, σxy, σz)
+    kxy = pcat_gauss1d(σxy / PX_MM); kz = pcat_gauss1d(σz / DZ_MM)
+    B = similar(A, Float64); C = similar(B)
+    pcat_conv_axis!(B, A, kxy, 1); pcat_conv_axis!(C, B, kxy, 2); pcat_conv_axis!(B, C, kz, 3)
+    B
+end
+
+"""Fractional region occupancy on the recon lattice: labels are resampled at `ss`x per axis and
+box-counted, giving per-region UInt8 counts 0..ss^3 (boundary placement to ~0.35mm/ss). `lut`
+maps label 0..255 -> region id (0 = ignore), `nreg` = number of regions."""
+function pcat_frac_counts(D, lut::Vector{Int16}, nreg::Int; ss::Int = 3)
+    sup = pcat_label_grid_at(D, (ss * RECON_N, ss * RECON_N, ss * RECON_NZ))
+    F = [zeros(UInt8, (RECON_N, RECON_N, RECON_NZ)) for _ in 1:nreg]
+    @inbounds for k in axes(sup, 3), j in axes(sup, 2), i in axes(sup, 1)
+        r = lut[Int(sup[i, j, k]) + 1]
+        r > 0 || continue
+        F[r][(i + ss - 1) ÷ ss, (j + ss - 1) ÷ ss, (k + ss - 1) ÷ ss] += 0x01
+    end
+    F
+end
+
+"1-D squared-distance transform (Felzenszwalb-Huttenlocher), spacing w."
+function pcat_dt1d!(d::Vector{Float64}, f::Vector{Float64}, v::Vector{Int}, z::Vector{Float64}, w::Float64)
+    n = length(f); w2 = w * w
+    k = 1; v[1] = 1; z[1] = -1e30; z[2] = 1e30
+    @inbounds for q in 2:n
+        s = 0.0
+        while true
+            p = v[k]
+            s = ((f[q] + w2*q^2) - (f[p] + w2*p^2)) / (2w2 * (q - p))
+            s > z[k] && break
+            k -= 1
+        end
+        k += 1; v[k] = q; z[k] = s; z[k+1] = 1e30
+    end
+    k = 1
+    @inbounds for q in 1:n
+        while z[k+1] < q; k += 1; end
+        p = v[k]
+        d[q] = w2 * (q - p)^2 + f[p]
+    end
+    d
+end
+"Squared exact Euclidean distance to `mask`, spacings (wx, wx, wz) in mm."
+function pcat_edt3sq(mask::AbstractArray{Bool,3}, wx, wz)
+    n1, n2, n3 = size(mask)
+    Dq = Array{Float64}(undef, n1, n2, n3)
+    @inbounds for i in eachindex(mask); Dq[i] = mask[i] ? 0.0 : 1e12; end
+    nmax = max(n1, n2, n3)
+    f = Vector{Float64}(undef, nmax); d = Vector{Float64}(undef, nmax)
+    v = Vector{Int}(undef, nmax); z = Vector{Float64}(undef, nmax + 1)
+    for k in 1:n3, j in 1:n2
+        @views f[1:n1] .= Dq[:, j, k]; pcat_dt1d!(d, f, v, z, wx); @views Dq[:, j, k] .= d[1:n1]
+    end
+    for k in 1:n3, i in 1:n1
+        @views f[1:n2] .= Dq[i, :, k]; pcat_dt1d!(d, f, v, z, wx); @views Dq[i, :, k] .= d[1:n2]
+    end
+    for j in 1:n2, i in 1:n1
+        @views f[1:n3] .= Dq[i, j, :]; pcat_dt1d!(d, f, v, z, wz); @views Dq[i, j, :] .= d[1:n3]
+    end
+    Dq
 end
 
 "Lin's concordance correlation coefficient."
