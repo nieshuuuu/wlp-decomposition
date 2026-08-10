@@ -57,16 +57,18 @@ const TU70_TH = huof(wlpmat(uref[1]...), 70.0)
 const TU150_TH = huof(wlpmat(uref[1]...), 150.0)
 
 # ── cancellation floor: the difference field far from any fat ─────────────────────────
+const HAS29 = haskey(DR.gt, 29)   # reference uniformized the >20 mm fat too
 lut = let v = zeros(Int16, 256)
     for l in 0:255
         c = cell_of(l)
         c !== nothing && (v[l + 1] = Int16(cellidx[c]))
     end
+    v[29 + 1] = Int16(41)         # label 29 as its own region; solved only when HAS29
     v
 end
-FRAC = pcat_frac_counts(D, lut, 40)
+FRAC = pcat_frac_counts(D, lut, 41)
 fat_occ = falses(size(lab))
-for r in 1:40
+for r in 1:41
     F = FRAC[r]
     @inbounds for c in eachindex(F)
         F[c] != 0x00 && (fat_occ[c] = true)
@@ -90,8 +92,8 @@ const TU70 = ANCH.TU70; const TU150 = ANCH.TU150
         TU70, TU150, TU70_TH, TU150_TH)
 
 # ── ROIs and W (fat columns only) ─────────────────────────────────────────────────────
-const NZF = [(idx = Int32[], cnt = UInt8[]) for _ in 1:40]
-for r in 1:40
+const NZF = [(idx = Int32[], cnt = UInt8[]) for _ in 1:41]
+for r in 1:41
     F = FRAC[r]
     for (li, v) in enumerate(F)
         v != 0x00 && (push!(NZF[r].idx, Int32(li)); push!(NZF[r].cnt, v))
@@ -104,13 +106,13 @@ function cell_voxels(g, k, mask)
     [c for c in CartesianIndices(lab) if Int(lab[c]) in labs && mask[c] && inZ(c)]
 end
 function build_Wfat(rois, σxy, σz)
-    W = zeros(length(rois), 40)
+    W = zeros(length(rois), 41)
     A = zeros(Float64, size(lab))
     for (i, roi) in enumerate(rois)
         fill!(A, 0.0)
         for c in roi; A[c] = 1.0; end
         B = pcat_blur3(A, σxy, σz)
-        @inbounds for r in 1:40
+        @inbounds for r in 1:41
             nz = NZF[r]; s = 0.0
             for q in eachindex(nz.idx)
                 s += B[nz.idx[q]] * nz.cnt[q]
@@ -138,22 +140,29 @@ end
 Bg = [hatval(Float64(k), j) for k in 1:NSHELL, j in eachindex(KNOTS)]
 NBASE = length(KNOTS)
 function solve_fat(W, m; basis = true)
+    # when the reference uniformized label 29 its difference is nonzero and must be a free
+    # column, or its spill would pollute the outer shells' cancellation; with the shell-only
+    # reference the column is exactly zero-signal and is dropped (previous behaviour)
     if basis
-        Xs = zeros(size(W, 1), 2NBASE)
+        ncol = 2NBASE + (HAS29 ? 1 : 0)
+        Xs = zeros(size(W, 1), ncol)
         for i in axes(W, 1), j in 1:NBASE
             Xs[i, j]         = sum(W[i, cellidx[("healthy", k)]] * Bg[k, j] for k in 1:NSHELL)
             Xs[i, NBASE + j] = sum(W[i, cellidx[("diseased", k)]] * Bg[k, j] for k in 1:NSHELL)
         end
+        HAS29 && (Xs[:, end] = W[:, 41])
         a = qr(Xs) \ m
-        t = fill(NaN, 40)
+        t = fill(NaN, 41)
         for k in 1:NSHELL
             t[cellidx[("healthy", k)]]  = sum(Bg[k, j] * a[j] for j in 1:NBASE)
             t[cellidx[("diseased", k)]] = sum(Bg[k, j] * a[NBASE + j] for j in 1:NBASE)
         end
+        HAS29 && (t[41] = a[end])
         (t = t, res = sqrt(mean(abs2, Xs * a .- m)))
     else
-        keep = [j for j in 1:40 if sum(abs, view(W, :, j)) > 1e-8]
-        t = fill(NaN, 40)
+        nr = HAS29 ? 41 : 40
+        keep = [j for j in 1:nr if sum(abs, view(W, :, j)) > 1e-8]
+        t = fill(NaN, 41)
         t[keep] = qr(W[:, keep]) \ m
         (t = t, res = sqrt(mean(abs2, W[:, keep] * t[keep] .- m)))
     end
@@ -186,7 +195,8 @@ for e in ERODES
     end
     md70 = [mean(H70[c] - R70[c] for c in r) for r in rois]
     md150 = [mean(H150[c] - R150[c] for c in r) for r in rois]
-    @printf("\n=== erode %d px: %d ROIs ===\n", e, length(rois))
+    @printf("\n=== erode %d px: %d ROIs%s ===\n", e, length(rois),
+            HAS29 ? " (+ label-29 free column)" : "")
     local kept
     for (σxy, σz) in SIGMAS
         W = build_Wfat(rois, σxy, σz)
