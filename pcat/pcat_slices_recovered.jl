@@ -50,7 +50,21 @@ for (row, z) in enumerate(ZS)
     for i in eachindex(lab)
         l = Int(lab[i]); haskey(D.gt, l) && (gtl[i] = D.gt[l][2])
     end
+    # full-field context (the delivered reader), fat overwritten by the difference recovery
+    rl = zeros(size(lab)); rp = zeros(size(lab))
+    wl = zeros(size(lab)); wp = zeros(size(lab)); val = falses(size(lab))
+    for i in eachindex(lab)
+        (dec.glo <= h70[i] <= dec.ghi) || continue
+        f0, σ = wlp_sigma_f(h70[i], h150[i], MODEL, dec.raw)
+        any(isnan, f0) && continue
+        rl[i] = f0[2]; rp[i] = f0[3]; wl[i] = 1/σ[2]^2; wp[i] = 1/σ[3]^2; val[i] = true
+    end
+    tl, tp = wlp_tv!(rl, rp, wl, wp, val; λ = wlp_lambda_map(MODEL, rl, rp, val),
+                     iters = dec.iters, eps = dec.eps)
     del = fill(NaN, size(lab))
+    for i in eachindex(lab)
+        val[i] && (del[i] = wlp_simplex(tl[i], tp[i])[2])
+    end
     for i in eachindex(lab)
         isfat(Int(lab[i])) || continue
         f0 = dec.raw(A.TU70 + (h70[i] - r70[i]), A.TU150 + (h150[i] - r150[i]))
@@ -67,7 +81,7 @@ for (row, z) in enumerate(ZS)
     panels = ((crop(h70), :grays, (-200.0, 150.0), "CT 70 keV"),
               (crop(gtl), :jet, (0.0, 1.0), "GT lipid"),
               (crop(del), :jet, (0.0, 1.0), "recovered lipid"),
-              (crop(dif), :balance, (-0.4, 0.4), "recovered − truth"))
+              (crop(dif), :balance, (-0.02, 0.02), "recovered − truth (±0.02, clipped)"))
     for (col, (Ap, cmap, rng, ttl)) in enumerate(panels)
         ax = CM.Axis(fig[row, col]; aspect = CM.DataAspect(),
             title = row == 1 ? ttl : "", titlesize = 15,
@@ -80,7 +94,7 @@ for (row, z) in enumerate(ZS)
                     nan_color = :transparent)
         CM.hidedecorations!(ax; label = false)
         col == 4 && CM.text!(ax, 0.03, 0.03; space = :relative, align = (:left, :bottom),
-            text = "mean $(round(mb, digits=1)) %  (n=$nvalid)", fontsize = 11, color = :black)
+            text = "mean $(round(mb, digits=2)) %  (n=$nvalid)", fontsize = 11, color = :black)
     end
 end
 CM.Label(fig[0, :],
