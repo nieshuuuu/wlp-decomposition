@@ -298,6 +298,27 @@ function pcat_edt3sq(mask::AbstractArray{Bool,3}, wx, wz)
     Dq
 end
 
+"""Uniform-reference anchor for the difference estimator (pcat_profile_diff.jl and the map/slice
+figures): chain-measured uniform fat level from the reference acquisition's pure interior, plus
+poly2's decode offset at that known reference composition. `R70`/`R150` must already share `lab`'s
+orientation. Returns (TU70, TU150, off, uref)."""
+function pcat_diff_anchor(R70, R150, DRgt, lab, ZR, MODEL)
+    isfatlab(l) = (40 <= l <= 75) || (88 <= l <= 127)
+    nonfat = BitArray([!isfatlab(Int(l)) for l in lab])
+    DN = sqrt.(pcat_edt3sq(nonfat, PX_MM, DZ_MM))
+    ctr = (size(lab, 1) + 1) / 2
+    vs = [c for c in CartesianIndices(lab) if isfatlab(Int(lab[c])) && DN[c] > 2.0 &&
+          first(ZR) <= c[3] <= last(ZR) &&
+          hypot((c[1] - ctr) * PX_MM, (c[2] - ctr) * PX_MM) < 70.0]
+    isempty(vs) && error("pcat_diff_anchor: no pure interior fat voxels")
+    TU70 = mean(R70[c] for c in vs); TU150 = mean(R150[c] for c in vs)
+    uref = unique(values(DRgt))
+    length(uref) == 1 || error("pcat_diff_anchor: reference gt is not uniform")
+    d = pcat_decoder(MODEL)
+    fa = wlp_simplex(d.raw(TU70, TU150)[2], d.raw(TU70, TU150)[3])
+    (TU70 = TU70, TU150 = TU150, off = collect(fa) .- collect(uref[1]), uref = uref[1])
+end
+
 "Lin's concordance correlation coefficient."
 ccc(x, y) = begin
     mx, my = mean(x), mean(y)

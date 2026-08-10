@@ -81,18 +81,10 @@ d70 = [H70[c] - R70[c] for c in far]
 @printf("cancellation floor (≥6 mm from fat, central): mean %+.4f HU, rms %.4f HU over %d voxels\n",
         mean(d70), sqrt(mean(abs2, d70)), length(far))
 
-# The uniform level in CHAIN units, measured from the reference acquisition's own pure interior.
-# poly2's input convention is chain-measured HU (the card was calibrated through this chain and
-# carries its differential bias), so the level the difference is anchored to must be measured the
-# same way — anchoring to the THEORETICAL level poisons the 70/150 pair consistency by the
-# chain's per-energy bias and the decode amplifies it along its steep direction.
-isfatlab(l) = (40 <= l <= 75) || (88 <= l <= 127)
-nonfatmask = BitArray([!isfatlab(Int(l)) for l in lab])
-DNONFAT = sqrt.(pcat_edt3sq(nonfatmask, PX_MM, DZ_MM))
-fat_int = [c for c in CartesianIndices(lab) if isfatlab(Int(lab[c])) && DNONFAT[c] > 2.0 &&
-           inZ(c) && inFOV(c)]
-const TU70 = mean(R70[c] for c in fat_int)
-const TU150 = mean(R150[c] for c in fat_int)
+# The uniform level in CHAIN units + poly2's decode offset at the reference composition —
+# canonical implementation in pcat_common.jl (shared with the map/slice figures).
+ANCH = pcat_diff_anchor(R70, R150, DR.gt, lab, ZR, MODEL)
+const TU70 = ANCH.TU70; const TU150 = ANCH.TU150
 @printf("uniform reference: f = (%.4f, %.4f, %.4f)\n", uref[1]...)
 @printf("  level, chain-measured: %.2f / %.2f HU  (theory %.2f / %.2f — the gap IS the chain bias)\n",
         TU70, TU150, TU70_TH, TU150_TH)
@@ -174,8 +166,7 @@ decode_mean(h70, h150) = wlp_simplex(dec.raw(h70, h150)[2], dec.raw(h70, h150)[3
 # composition is a KNOWN design input (a calibration insert, not the quantity under test), so
 # poly2's decode offset at that operating point is measurable and subtracted from every cell.
 # Without it the anchor's own decode bias (−1.2 pp protein here) rides on every shell.
-const F_ANCHOR = decode_mean(TU70, TU150)
-const F_OFF = collect(F_ANCHOR) .- collect(uref[1])
+const F_OFF = ANCH.off
 @printf("anchor decode offset (poly2 at the reference point): %+.2f / %+.2f / %+.2f pp\n",
         100F_OFF[1], 100F_OFF[2], 100F_OFF[3])
 decode_cal(h70, h150) = collect(decode_mean(h70, h150)) .- F_OFF
