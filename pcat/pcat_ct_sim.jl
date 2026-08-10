@@ -138,6 +138,15 @@ function build_materials()
         mats[l] = wlp_material(f...; name = "shell_$(grp)_$(k)mm")
         gt[l] = f
     end
+    # Calibration-phantom variant: PCAT_UNIFORM_FAT29=1 also gives the >20 mm pericardial fat
+    # (label 29) the shells' composition — used by the uniform-fat REFERENCE acquisition so the
+    # difference estimator covers ALL fat, not just the carved construct. Only meaningful with a
+    # uniform composition CSV (any OXFORD entry is then identical).
+    if get(ENV, "PCAT_UNIFORM_FAT29", "0") == "1"
+        f = OXFORD[("healthy", 1)]
+        mats[29] = wlp_material(f...; name = "uniform_fat29")
+        gt[29] = f
+    end
     (mats = mats, gt = gt)
 end
 
