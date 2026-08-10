@@ -32,9 +32,10 @@ A = pcat_diff_anchor(R70V, R150V, DR.gt, m3, ZR, MODEL)
         A.TU70, A.TU150, 100A.off[1], 100A.off[2], 100A.off[3])
 dec = pcat_decoder(MODEL)
 
-isfat(l) = (40 <= l < LUM0 && l <= 75) || (88 <= l <= 127)
+iscell(l) = (40 <= l <= 75) || (88 <= l <= 127)          # the carved construct (crop, GT)
+isfat(l) = iscell(l) || (l == 29 && haskey(DR.gt, 29))    # recovery also paints the >20 mm fat
 roi = falses(RECON_N, RECON_N)
-for z in ZS, c in CartesianIndices(view(m3,:,:,z)); isfat(Int(m3[c,z])) && (roi[c] = true); end
+for z in ZS, c in CartesianIndices(view(m3,:,:,z)); iscell(Int(m3[c,z])) && (roi[c] = true); end
 ys, xs = getindex.(findall(roi),1), getindex.(findall(roi),2)
 pad = 18
 r1,r2 = max(minimum(ys)-pad,1), min(maximum(ys)+pad,RECON_N)

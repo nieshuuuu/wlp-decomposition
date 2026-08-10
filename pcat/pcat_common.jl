@@ -303,7 +303,9 @@ figures): chain-measured uniform fat level from the reference acquisition's pure
 poly2's decode offset at that known reference composition. `R70`/`R150` must already share `lab`'s
 orientation. Returns (TU70, TU150, off, uref)."""
 function pcat_diff_anchor(R70, R150, DRgt, lab, ZR, MODEL)
-    isfatlab(l) = (40 <= l <= 75) || (88 <= l <= 127)
+    # label 29 (>20 mm pericardial fat) joins the pure interior only when the reference
+    # acquisition uniformized it too (PCAT_UNIFORM_FAT29) — signalled by a gt entry for 29
+    isfatlab(l) = (40 <= l <= 75) || (88 <= l <= 127) || (l == 29 && haskey(DRgt, 29))
     nonfat = BitArray([!isfatlab(Int(l)) for l in lab])
     DN = sqrt.(pcat_edt3sq(nonfat, PX_MM, DZ_MM))
     ctr = (size(lab, 1) + 1) / 2

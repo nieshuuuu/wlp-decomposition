@@ -31,7 +31,7 @@ lab = m3[:, :, Z]
 hlo = H70V[:, :, Z]; hhi = H150V[:, :, Z]
 rlo = R70V[:, :, Z]; rhi = R150V[:, :, Z]
 
-isfat(l) = (40 <= l <= 75) || (88 <= l <= 127)
+isfat(l) = (40 <= l <= 75) || (88 <= l <= 127) || (l == 29 && haskey(DR.gt, 29))
 dec = pcat_decoder(MODEL)
 gtw = fill(NaN, size(lab)); gtl = fill(NaN, size(lab)); gtp = fill(NaN, size(lab))
 dew = fill(NaN, size(lab)); del = fill(NaN, size(lab)); dep = fill(NaN, size(lab))
