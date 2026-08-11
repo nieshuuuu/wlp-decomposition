@@ -6,6 +6,60 @@ Single source of truth for the algorithm; the script is the implementation
 
 ---
 
+## 记号表（先读这个——正文的每个符号都在这里定义）
+
+**索引与几何**
+
+| 符号 | 是什么 | 单位 / 取值 | 代码对应 |
+|---|---|---|---|
+| `v` | recon voxel | 512×512×40 网格，0.352×0.352×1.0 mm | `CartesianIndices(lab)` |
+| `g` | 血管组 | `healthy` / `diseased` | `VGROUP` |
+| `E` | VMI 能量指标（上标 `(E)`） | {70, 150} keV | `hu_lo`/`hu_hi` |
+| `d` | 到血管外壁的距离（3-D Euclidean EDT） | mm；shell `k` 覆盖 `(k−1, k]` | `pcat_edt3sq` |
+| `k` | 距离壳序号（离血管外壁的 1 mm 壳） | 1…20 | shell label − 87 / − 107 |
+| `r` | 脂肪 cell 编号 = 未知量的分区单元 | 1…41：40 个 `(g,k)` + label 29（>20 mm 心包脂肪） | `cellidx`、`cell_of` |
+| `e` | erosion 深度 | {0, 2, 4} recon px（1 px = 0.352 mm） | `ERODES` |
+| `ROI_i` | 第 `i` 个探针区域：cell `(g,k)` 与 erode `e` 或 `e+2` mask 的交集，≥30 voxel 才保留 | voxel 集合；每 cell 最多出 2 行方程 | `cell_voxels` |
+| `⟨·⟩_ROI` | 对 ROI 内 voxel 取算术平均 | — | `mean(...)` |
+
+**图像与测量（全部 HU）**
+
+| 符号 | 是什么 | 单位 / 取值 | 代码对应 |
+|---|---|---|---|
+| `H_70, H_150` | actual 采集的两个 VMI 体积 | HU | `D.hu_lo/hu_hi` |
+| `R_70, R_150` | reference 采集的两个 VMI（同 phantom/链/种子，脂肪全设成 `u`） | HU | `DR.hu_lo/hu_hi` |
+| `m_i`, `m_i^ref` | `H`（`R`）在 `ROI_i` 的均值，每能量一个 | HU | — |
+| `Δm_i^E` | `m_i − m_i^ref`，差分数据 = 方程右端 | HU | `md70`, `md150` |
+
+**未知量与成分**
+
+| 符号 | 是什么 | 单位 / 取值 | 代码对应 |
+|---|---|---|---|
+| `t_r^(E)` | **未知量**：整块 cell-`r` 材料经这条链会读出的 VMI 电平（链单位，非 NIST 理论值） | HU，每能量一个 | `solve_fat` 的解 + `t_u` |
+| `u` | reference 的均匀脂肪成分 `(f_w, f_l, f_p)_u`——已知**设计输入**，不是被测量 | 体积分数 | `uniform_fat_composition.csv`、`DR.gt` |
+| `t_u^(E)` | `u` 的链 HU（`t_r` 同款定义，取 `r` 处成分 = `u`） | HU | — |
+| `T_u^(E)` | `t_u` 的**实测值**：reference 自己深部脂肪内部的均值；与理论 NIST 电平差 ≈ −4.4 HU（= 链偏置） | HU | `pcat_diff_anchor` → `ANCH.TU70/TU150` |
+| `Δt_k^(E)` | 解出的 `t_k − t_u` | 链 HU | `s70.t`, `s150.t` |
+| `t(d)` | 未知量的连续视角：材料 HU 作为距离 `d` 的光滑函数；`t_r` 只是它在 shell 网格上的求积值（hat 基就是在拟合 `t(d)`） | HU | `Bg · a` 的插值 |
+| `f_k` | cell `k` 的体积分数 `(f_w, f_l, f_p)`，最终交付量 | 无量纲；报告用 pp（百分点） | `decode_cal` |
+
+**算子与矩阵**
+
+| 符号 | 是什么 | 单位 / 取值 | 代码对应 |
+|---|---|---|---|
+| `C_i` | `ROI_i` 均值里所有**非脂肪**来源之和：解剖 + 其 spill + 链的确定性结构。从不显式计算——被减掉 | HU | （不存在于代码，这正是方法的点） |
+| `n_r(v)` | cell `r` 在 voxel `v` 的 3× 超采样占位计数；`n_r/27` = 体积占比 | {0, …, 27} | `pcat_frac_counts`（`ss=3`）→ `FRAC` |
+| `G_σ` | 3D Gaussian blur 核，σ = `(σ_xy, σ_z)`，**单位 mm**（`pcat_blur3` 内部除以 `PX_MM`/`DZ_MM` 换成 voxel）。nuisance——sweep {(0.5,0.4), (0.7,0.4), (0.9,0.5)} mm | mm | `pcat_blur3`、`SIGMAS` |
+| `W[i,r]` | cell `r` 溢入 `ROI_i` 的信号份额。无量纲，`Σ_r W[i,r] ≤ 1`（=1 当且仅当 ROI 的 blur 足迹全落在脂肪里） | [0, 1] | `build_Wfat` |
+| `δW` | kernel 假设不准导致的 `W` 误差 | 无量纲 | （σ sweep 探测它） |
+| `B_g[k,j]` | hat 基矩阵：行 `k` = shell，列 `j` = 基函数；knots {1,2,3,4,6,8,10,13,16,20} mm | 20×10，元素 ∈ [0,1] | `Bg`, `hatval`, `KNOTS` |
+| `a` | 基系数，每组每能量一套（10 个/组；label 29 时 +1 自由列） | 链 HU | `solve_fat` 的 `a` |
+| `X_s` | 设计矩阵 = `W` 按基折叠：`X_s[i,(g,j)] = Σ_k W[i, r_{g,k}] · B_g[k,j]` | (#ROI) × (2×10+1) | `solve_fat` 的 `Xs` |
+| `poly2(h_70, h_150)` | PDF §5.1 的二次校准面：HU 对 → `(f_w, f_l, f_p)`。**输入约定 = 链 HU** | — | `pcat_decoder(MODEL)`、`wlp_model_70_150.toml` |
+| `F_OFF` | poly2 在参考点的解码偏移：`poly2(T_u^70, T_u^150) − u` | pp；实测 (+1.16, +0.05, −1.21) | `ANCH.off` |
+
+---
+
 ## 核心恒等式（整个方法就是这一行）
 
 链在重建域是线性的，所以任何 ROI 均值都可以写成
