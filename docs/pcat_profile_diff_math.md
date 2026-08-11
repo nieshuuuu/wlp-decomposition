@@ -70,6 +70,15 @@ Because the Gaussian is symmetric this equals the ROI mean of `G_σ * χ_r` — 
 definition above — but costs one blur per ROI instead of one per cell. Ground truth never enters
 `W`: geometry plus a nuisance kernel.
 
+Structure: the radially symmetric decay lives in the *kernel* (isotropic in-plane, separate σ_z),
+not in `W` — `W[i,r]` is that kernel sandwiched between two actual shapes, a Gram-matrix element
+with no symmetry of its own, which is why arbitrary partitions need no change here. For the
+concentric shells it comes out near-banded: each row peaks at its own shell and decays into the
+neighbors over ~σ, and with 1 mm shells vs σ ≈ 0.5–0.9 mm the adjacent columns are nearly
+parallel — the geometric origin of the Rousset collinearity that step 3's basis absorbs. The true
+PSF is not Gaussian (FBP negative lobes, shift variance); that shape error is exactly the `δW`
+the ±15 HU contrast suppresses.
+
 **3 — Unmix on a smooth basis.** Solving all 40 shells directly hits 1-mm-shell collinearity
 (adjacent columns of `W` nearly parallel — Rousset 1998). The profile is smooth, so expand each
 group on a 10-knot hat basis `B` (knots at 1, 2, 3, 4, 6, 8, 10, 13, 16, 20 mm; row `k` = shell,
