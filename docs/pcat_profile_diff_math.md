@@ -27,7 +27,8 @@ $$m_i \;=\; \underbrace{\sum_{r\in\mathrm{fat}} t_r\, W[i,r]}_{\text{fat cells}}
 `C_i` is the term three generations of forward-modelled partial-volume correction (binary GTM →
 fractional → measured kernel; Fourier-feature deconv) could not model: against +130 HU (wall) and
 −650 HU (lung) contrasts, a few percent of unmodelled shift-variant response is tens of HU. All
-three plateaued at 4.8–11 HU rms.
+three plateaued at 4.8–11 HU rms. The ladder is kept runnable as controls —
+`pcat_profile_pvc.jl`, `pcat_profile_gtm{,2,3}.jl`, `pcat_profile_ffd.jl`.
 
 **So do not model `C_i` — cancel it.** Acquire a second, identical scan — same phantom, same
 chain, same noise seed — with every fat cell set to a single known composition `u`
