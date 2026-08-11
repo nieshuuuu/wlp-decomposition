@@ -1,195 +1,199 @@
-# 差分估计器的数学 — `pcat/pcat_profile_diff.jl`
+# The difference estimator — `pcat/pcat_profile_diff.jl`
 
-差分估计器 = 参考减影（reference subtraction）+ 脂肪内解混 + 单点校准转移。
-Single source of truth for the algorithm; the script is the implementation
-（branch `feat/penalty-l2-gaussian-profile`，label-29 扩展在 commit `debf543`）。
-
----
-
-## 核心恒等式（整个方法就是这一行）
-
-链在重建域是线性的，所以任何 ROI 均值都可以写成
-
-$$m_i \;=\; \underbrace{\sum_{r\in\mathrm{fat}} t_r\, W[i,r]}_{\text{脂肪 cell 的贡献}} \;+\; \underbrace{C_i}_{\text{非脂肪解剖 + 链的确定性结构 + spill}}$$
-
-其中 `m_i` 是第 `i` 个探针 ROI 里的 VMI 均值（HU；70 和 150 keV 各有一份，记号里省略能量
-上标）；未知量 `t_r` 是"整块 cell-`r` 材料经这条链会读出的电平"——**链单位**，不是 NIST
-理论 HU；`W[i,r]` 是 cell `r` 溢入 `ROI_i` 的信号份额（无量纲，`Σ_r W[i,r] ≤ 1`）。脂肪
-cell 共 41 个：healthy / diseased 各 20 个 1 mm 距离壳，加 >20 mm 的心包脂肪（label 29）。
-
-`C_i` 则是均值里所有**非脂肪**来源之和——解剖、它的 spill、链的确定性结构——也就是三代正向
-PVC（GTM v1–v3、Fourier-feature deconv）都建不准的那一项：壁 +130 HU、肺 −650 HU 的对比度
-下，几个百分点建模不准的 shift-variant 响应就是几十 HU，全卡在 4.8–11 HU rms。
-
-**做法：不建模 `C_i`，把它减掉。** 再跑一次完全相同的采集——同 phantom、同链、同噪声种子——
-唯一区别是把每个脂肪 cell 都设成同一个已知成分 `u`（`uniform_fat_composition.csv` →
-`pcat_acq_uniform.jls`；`u` 是设计输入，不是被测量）。参考采集满足同一个方程——脂肪项全变成
-`u` 的链电平 `t_u`，`C_i` 逐项相同——相减：
-
-$$m_i - m_i^{\mathrm{ref}} \;=\; \sum_{r\in\mathrm{fat}} \big(t_r - t_u\big)\, W[i,r]$$
-
-非脂肪解剖及其 spill **精确抵消**（实测抵消残底：离脂肪 ≥6 mm 处 0.017 HU rms / 2M voxel）。
-剩下的未知只有脂肪↔脂肪之间的混叠，而脂肪内部对比度只有 ±15 HU——所以 kernel 建模误差从
-「×650 HU」降为「×15 HU」，**变成二阶小量**：
-
-$$\delta(\Delta m_i) \;=\; \sum_r (t_r - t_u)\,\delta W[i,r] \;\lesssim\; 15\ \mathrm{HU} \times \lVert\delta W\rVert \quad\text{（正向 PVC 里同一个 }\delta W\text{ 乘的是 650 HU）}$$
-
-这就是为什么 σ 从 (0.5, 0.4) 换到 (0.9, 0.5) 结果几乎不动（脚本每次运行都打印这个 sweep）：
-kernel 从"必须建准的物理"降级成了 nuisance。
+Reference subtraction + within-fat unmixing + single-point calibration transfer. Single source of
+truth for the algorithm; the script is the implementation (branch
+`feat/penalty-l2-gaussian-profile`; label-29 extension in commit `debf543`).
 
 ---
 
-## 四个步骤（每步都 load-bearing）
+## The core identity
 
-**① 差分数据**：`H`、`R` 分别是 actual 和 reference 的 VMI 体积（下标 = keV）。探针
-`ROI_i` = 某个 (group, shell) cell 与 erode `e` mask 的交集（`e ∈ {0, 2, 4}` recon px，
-1 px = 0.352 mm；≥30 voxel 才保留），在其上取均值：
+The chain is linear in the reconstruction, so the mean of any probe region is
+
+$$m_i \;=\; \underbrace{\sum_{r\in\mathrm{fat}} t_r\, W[i,r]}_{\text{fat cells}} \;+\; \underbrace{C_i}_{\text{everything else}}$$
+
+- `m_i` — VMI mean over probe region `ROI_i`, in HU; one per energy (70 / 150 keV), superscript
+  omitted.
+- `t_r` — **the unknown**: the VMI level the chain assigns to bulk cell-`r` material, in chain
+  units (not NIST theory). Fat cells `r = 1…41`: 20 healthy + 20 diseased 1-mm distance shells,
+  plus the >20 mm pericardial fat (label 29).
+- `W[i,r]` — the share of `ROI_i`'s mean signal sourced from cell `r`: raise cell `r` by 1 HU and
+  `m_i` moves by exactly `W[i,r]` HU. Mathematically, the ROI mean of cell `r`'s PSF-blurred
+  occupancy field (step 2). Dimensionless; `Σ_r W[i,r] ≤ 1`, with equality iff the ROI's blur
+  footprint lies entirely in fat.
+- `C_i` — everything that is not fat: anatomy, its spill into the ROI, and the chain's
+  deterministic structure.
+
+`C_i` is the term three generations of forward-modelled partial-volume correction (binary GTM →
+fractional → measured kernel; Fourier-feature deconv) could not model: against +130 HU (wall) and
+−650 HU (lung) contrasts, a few percent of unmodelled shift-variant response is tens of HU. All
+three plateaued at 4.8–11 HU rms.
+
+**So do not model `C_i` — cancel it.** Acquire a second, identical scan — same phantom, same
+chain, same noise seed — with every fat cell set to a single known composition `u`
+(`uniform_fat_composition.csv` → `pcat_acq_uniform.jls`; `u` is a design input, not a
+measurement). The reference obeys the same equation with `t_r ≡ t_u` (the chain level of `u`) and
+the same `C_i`. Subtract:
+
+$$\Delta m_i \;\equiv\; m_i - m_i^{\mathrm{ref}} \;=\; \sum_{r\in\mathrm{fat}} \big(t_r - t_u\big)\, W[i,r]$$
+
+Non-fat anatomy and its spill cancel exactly — measured floor 0.017 HU rms over 2 M voxels ≥6 mm
+from fat. The only surviving unknown is fat↔fat mixing at ±15 HU contrast, so a kernel error `δW`
+now multiplies 15 HU instead of 650:
+
+$$\delta(\Delta m_i) \;=\; \sum_r (t_r - t_u)\,\delta W[i,r] \;\lesssim\; 15\ \mathrm{HU}\times\lVert\delta W\rVert$$
+
+This is why sweeping σ from (0.5, 0.4) to (0.9, 0.5) mm barely moves the result (the script
+prints this sweep on every run): the kernel is demoted from physics-that-must-be-right to a
+nuisance parameter.
+
+---
+
+## The four steps
+
+**1 — Difference data.** `H` and `R` are the actual and reference VMI volumes (subscript = keV).
+`ROI_i` = one (group, shell) cell intersected with the erode-`e` fat mask (`e ∈ {0, 2, 4}` recon
+px; 1 px = 0.352 mm; kept if ≥ 30 voxels):
 
 $$\Delta m_i^{70} = \big\langle H_{70} - R_{70}\big\rangle_{\mathrm{ROI}_i}, \qquad \Delta m_i^{150} = \big\langle H_{150} - R_{150}\big\rangle_{\mathrm{ROI}_i}$$
 
-（每个 cell 取 `e` 和 `e+2` 两个深度当两条方程，增加对 `W` 的约束。）
+Each cell contributes ROIs at depths `e` and `e+2` — two equations per cell, extra leverage
+on `W`.
 
-**② 几何算 `W`（fat 列 only）**：ROI 指示函数 `1_ROI` 做 3D Gaussian blur `G_σ`——
-σ = (σ_xy, σ_z)，**单位 mm**（`pcat_blur3` 内部按 0.352 mm 像素 / 1 mm 层厚换算成
-voxel）——再对每个脂肪 cell 的 3× 超采样占位计数 `n_r(v) ∈ {0,…,27}`（`n_r/27` = cell `r`
-在 voxel `v` 的体积占比）求内积：
+**2 — `W` from geometry alone.** Let `χ_r(v) = n_r(v)/27` be cell `r`'s fractional occupancy at
+recon voxel `v` (labels box-counted at 3× per axis, `n_r ∈ {0,…,27}`), and `G_σ` a 3-D Gaussian
+with σ = (σ_xy, σ_z) in mm (converted to voxels inside `pcat_blur3`). Then
 
-$$W[i,r] \;=\; \frac{1}{27\,\lvert\mathrm{ROI}_i\rvert} \sum_{v} \big(G_\sigma * \mathbf{1}_{\mathrm{ROI}_i}\big)(v)\; n_r(v)$$
+$$W[i,r] \;=\; \frac{1}{\lvert\mathrm{ROI}_i\rvert} \sum_{v} \big(G_\sigma * \mathbf{1}_{\mathrm{ROI}_i}\big)(v)\;\chi_r(v)$$
 
-`W[i,r]` = cell `r` 溢入 ROI `i` 的份额。真值从不进入 `W`：它只是几何 + 一个答案不敏感的
-nuisance kernel。
+Because the Gaussian is symmetric this equals the ROI mean of `G_σ * χ_r` — the blurred-occupancy
+definition above — but costs one blur per ROI instead of one per cell. Ground truth never enters
+`W`: geometry plus a nuisance kernel.
 
-**③ 光滑基上解混**：直接按 40 个 shell 解会撞上 1 mm-shell 共线性（Rousset 1998 警告的
-病态：相邻 shell 的 `W` 列几乎平行）。phantom 的剖面本来就是光滑的，所以每组用 10-knot
-hat 基展开，QR 最小二乘，**无 λ**：
+**3 — Unmix on a smooth basis.** Solving all 40 shells directly hits 1-mm-shell collinearity
+(adjacent columns of `W` nearly parallel — Rousset 1998). The profile is smooth, so expand each
+group on a 10-knot hat basis `B` (knots at 1, 2, 3, 4, 6, 8, 10, 13, 16, 20 mm; row `k` = shell,
+column `j` = basis function):
 
-$$\Delta m = X_s\, a, \qquad t_k - t_u = \sum_j B_g[k,j]\, a_j$$
+$$\Delta m = X_s\, a, \qquad t_k - t_u = \sum_j B[k,j]\, a_j, \qquad X_s\big[i,(g,j)\big] = \sum_k W\big[i, r_{g,k}\big]\, B[k,j]$$
 
-`B_g[k,j]` 是 hat 基矩阵（行 `k` = shell，列 `j` = 基函数，knots 在
-{1, 2, 3, 4, 6, 8, 10, 13, 16, 20} mm），`a` 是待解系数（每组 10 个），`X_s` 就是 `W` 按基
-折叠出的设计矩阵：`X_s[i,(g,j)] = Σ_k W[i, r_{g,k}] · B_g[k,j]`。两个能量各解一次，得到每个
-shell 的 `Δt_k = t_k − t_u`（链 HU）。commit `debf543` 把 >20 mm 的
-心包脂肪（label 29）也加进 reference 并作为一个自由列——否则它的 spill 会污染外层 shell
-的抵消。
+QR least squares, no regularization parameter — the smoothness lives in the basis. Solved once
+per energy; the result is `Δt_k = t_k − t_u` per shell, in chain HU. Commit `debf543` also
+uniformizes the >20 mm pericardial fat (label 29) and gives it one free column; otherwise its
+spill pollutes the outer shells' cancellation.
 
-**④ 锚定 + 解码（两个都不能省）**：
+**4 — Anchor and decode (both load-bearing).**
 
 $$\widehat{\mathrm{HU}}_k^{(E)} = T_u^{(E)} + \widehat{\Delta t}_k^{(E)}, \qquad \hat f_k = \mathrm{poly2}\big(\widehat{\mathrm{HU}}_k^{70},\, \widehat{\mathrm{HU}}_k^{150}\big) - F_{\mathrm{OFF}}$$
 
-- **电平锚**到参考采集**自己链测量**的均匀脂肪电平 `T_u`（= reference 深部脂肪内部的实测
-  均值，`pcat_diff_anchor`；它是 `t_u` 的测量版）。不能锚理论值——poly2（PDF §5.1 的二次
-  校准面，HU 对 → 体积分数）的输入约定是链 HU，链的脂肪电平偏置约 −4.4 HU，锚理论值会被
-  解码沿陡方向放大成 **+11 pp water**。
-- **单点校准转移**：参考成分是一个已知的设计输入（等价于一个 calibration insert），所以
-  poly2 在该工作点的解码偏移可以直接测出来（`F_OFF` = +1.16/+0.05/−1.21 pp W/L/P），从每个
-  cell 扣掉。没有这一步，−1.2 pp 的 protein 偏移骑在所有 shell 上，protein CCC 只有 0.29
-  （纯偏移、零散点）；扣掉后 0.99。
+- *Level anchor.* `T_u` is the chain-measured level of the reference's own deep fat interior
+  (`pcat_diff_anchor`) — the measured version of `t_u`. Do not anchor to theory: `poly2` (the
+  quadratic calibration surface of `wlp_decomposition_math.pdf` §5.1, HU pair → volume fractions)
+  expects chain HU by convention, and the chain's fat-level bias (≈ −4.4 HU) would be amplified
+  along the decode's steep direction into **+11 pp water**.
+- *Single-point calibration transfer.* `u` is a known design input — operationally a calibration
+  insert — so poly2's decode offset at that operating point is measurable:
+  `F_OFF = (+1.16, +0.05, −1.21)` pp W/L/P, subtracted from every cell. Without it that offset
+  rides on every shell: protein CCC 0.29 (pure offset, zero scatter); with it, 0.99.
 
 ---
 
-## 结果与边界
+## Results and honest boundaries
 
-CCC W/L/P **0.992–0.999**（erode 0/2/4 全部），RMSE ≤ 0.35 pp，剖面形状误差 0.2–0.5 HU rms。
-**erode 几乎不再重要**——因为边界 spill 是被抵消掉的，不是被躲开的（对比标准读出必须
-erode 2.81 mm 才能把 ±11.6 pp 压到 ±0.9 pp）。
+CCC W/L/P **0.992–0.999** at erode 0/2/4, RMSE ≤ 0.35 pp, profile-shape error 0.2–0.5 HU rms.
+Erosion stops mattering: boundary spill is cancelled, not avoided (the standard readout needs
+2.81 mm of erosion to bring the bias from ±11.6 to ±0.9 pp).
 
-**诚实边界**（脚本 header 里写明的）：共享噪声种子让光子噪声也抵消了——这部分是
-simulator-only；但主导 v1–v3 失败的是**链的确定性结构**，这一项物理校准 phantom 同样能抵消
-（就是标准的 reference-phantom 实践），真实重复扫描付 `√2·sem` 的噪声代价。恢复出的剖面在
-链单位里，与理论 NIST HU 之间差一个 4.4 HU 的全局脂肪电平偏置——那是链的偏置，被 poly2 的
-约定吸收，不算估计器误差（图里 bold dash vs faint dash 的间隔就是它）。
+Honesty, as stated in the script header. The shared seed cancels photon noise too —
+simulator-only; a real repeat scan pays `√2` on the standard error of the mean. But the term that
+defeated the forward models is the chain's *deterministic* structure, and a physical calibration
+phantom cancels that as well — standard reference-phantom practice. The recovered profile lives
+in chain units; its 4.4 HU global offset from theoretical NIST HU is the chain's own fat-level
+bias, absorbed by poly2's convention, not an estimator error (the gap between the bold and faint
+dashed truth curves in the figure).
 
-**一句话**：差分估计器 = 把"建模部分容积效应"改成"用一次均匀脂肪参考采集把所有大对比度
-连同链结构一起减掉"，剩下的小对比度脂肪内混叠在光滑径向基上一步最小二乘解出，最后用参考点
-当校准插件做单点转移。2020–2026 的 PCAT/FAI 文献没有人做这个反演（都是经验重标定或只记录
-ESF——Etter 2022、Lisi 2025），这是真实的 gap。
-
----
-
-## 恒等式的适用边界——什么能改，什么不能
-
-恒等式**既没假设 composition 也没假设对称性**，这些假设全藏在"解方程"（步骤③）和"校准转移"
-（步骤④）两层。成立条件只有两个：
-
-1. 两次采集除脂肪成分外**逐 voxel 相同**（几何、链、种子）——脚本第 33 行
-   `D.slab == DR.slab` assert 的就是这个；
-2. 链对 ± 扰动线性（现在扰动 ±15 HU，远在线性范围内）。
-
-真值 `t_r` 从不进入 `W`——它就是被解的未知量。对称性从头到尾没被用过。
-
-### 情形一：改每个 subring 的 composition —— 直接成立
-
-这本来就是估计器的设计目标（现在的 20 shell 就带梯度，healthy/diseased 两组各不相同）。
-换任意一套 composition CSV：只需重仿真 actual 采集（同 seed），**reference 一个字都不用
-动**——`u` 是设计选择，与被测对象无关。三个量化边界，都可测：
-
-1. **线性范围**：残余误差 ~ `δW × |t_r − t_u|`。±15 HU 时是二阶小量；成分跨度拉满
-   （`f_l` 0.6→0.95 ≈ ±35 HU @70 keV）也就 2–3 倍，把 `u` 选在成分云的中心即可。
-   诊断就是脚本自带的 σ sweep——CCC 开始随 σ 动，说明对比度大到 kernel 不再是 nuisance 了。
-2. **单点校准转移是 `u` 点的常数修正**。poly2 的解码偏移随成分变化，cell 离 `u` 越远残差
-   越大。成分云变宽 → 多点 reference（等价于多 insert 的校准 phantom）。现在不需要。
-3. **hat 基假设径向光滑**。相邻 shell 任意跳变（比如交替高低）10-knot 基表示不了——但这是
-   解法层不是恒等式层：`solve_fat` 本来就留了 `basis=false` 的逐 cell 分支，代价是撞回
-   1 mm-shell 共线性。
-
-### 情形二：破坏 ring symmetry —— 恒等式成立，解法层换两个零件
-
-`W` 是从实际 label grid 的 fractional occupancy 算的——cell 划分可以是任意形状（sector、
-blob、非轴对称的斑块），代码里要换的只有 `cell_of`/`FRAC` 的分区定义和基底（径向 hat →
-sector×radial 张量基，或 per-cell）。
-
-真正的约束是**条件数几何**：cell 尺度 vs spill 尺度。PSF FWHM ~1 mm、边界伪影区 2–3 mm——
-cell 比这小，`W` 的列就共线，要么合并 cell 要么靠光滑基借力。所以方位角分辨率有下限：
-sector 至少要几倍 PSF 宽。另外 cell 变小 → voxel 变少，真实场景下 ROI 均值的 standard
-error of the mean 按 `1/√n` 涨（仿真里被共享种子掩盖）。
-
-值得单独说：**这恰好是做 per-sector 声明的正确工具**。RCA1 分析测出方位角 FAI 差异 95% 是
-脂肪垫厚度伪影（薄脂肪 → 更多 wall partial volume，sector bias 对 ROI 深度 r = −0.972）——
-而 wall 是非脂肪，在差分里**精确抵消**。原来淹死方位角信号的那个伪影，正是这个方法减掉的
-东西。
-
-### 唯一致命的破坏
-
-**两次采集之间**的几何不同——那时解剖抵消整体失效，只剩链的确定性结构可抵消。这不是假设
-情形，就是真实 CT 的现状：病人没有自己的 uniform-fat 参考，物理校准 phantom 只能替你抵消
-scanner 侧的链偏置，解剖 spill 还得靠 erosion/GTM 自己扛。所以：composition 随便改，对称性
-随便破，**只要两边一起改**；两边一旦不同，方法降级为链校准。
+In one sentence: replace "model the partial-volume effect" with "subtract one uniform-fat
+reference acquisition that removes every large contrast together with the chain structure," solve
+the remaining low-contrast fat↔fat mixing by one least-squares fit on a smooth radial basis, and
+transfer calibration at the reference point. The 2020–2026 PCAT/FAI literature never inverts the
+PSF (empirical rescaling — Etter 2022; ESF documentation — Lisi 2025); this recovery is a real
+gap.
 
 ---
 
-## 没有 label 行不行
+## What can change, and what cannot
 
-label 在估计器里**只扮演几何，从不扮演成分真值**（header 里那句 "the fat ground truth never
-enters" 是准确的）。把 label 的三个角色拆开，只有一个真正绕不开——而那个是"孪生采集"问题，
-不是 label 问题：
+The identity assumes neither the composition nor any symmetry — those assumptions live in the
+solve (step 3) and the transfer (step 4). It needs exactly two things:
 
-| label 的角色 | 没有 label 时的替代 | 代价 |
+1. the two acquisitions are voxel-for-voxel identical outside the fat composition (geometry,
+   chain, seed) — asserted at script line 33, `D.slab == DR.slab`;
+2. the chain is linear over the perturbation (±15 HU now, far inside its linear range).
+
+`t_r` never enters `W`; symmetry is never used.
+
+**Changing the shell compositions — works as is.** That is the design target (the current 20
+shells already carry a gradient, different per group). A new composition CSV needs only the
+actual acquisition re-simulated (same seed); the reference is untouched — `u` is a design choice,
+independent of the object. Three measurable limits:
+
+1. *Linearity*: the residual scales as `δW × |t_r − t_u|`. The full physiological span
+   (`f_l` 0.6 → 0.95 ≈ ±35 HU at 70 keV) is only 2–3× the current contrast; center `u` in the
+   composition cloud. The σ sweep is the standing diagnostic — when CCC starts tracking σ, the
+   contrast has outgrown the nuisance regime.
+2. *`F_OFF` is a constant correction at `u`*: the residual decode bias grows with distance from
+   `u`. A wide composition cloud calls for a multi-point reference (a multi-insert phantom). Not
+   needed yet.
+3. *The hat basis assumes radial smoothness*: arbitrary shell-to-shell jumps need the
+   `basis=false` per-cell branch, which pays the collinearity back.
+
+**Breaking ring symmetry — identity holds; two parts change.** `W` is built from fractional
+occupancy, so cells can be any shape (sectors, blobs, asymmetric patches); only the partition
+(`cell_of`/`FRAC`) and the basis (radial hat → sector × radial, or per-cell) change. The real
+constraint is conditioning: cells smaller than the spill scale (PSF FWHM ≈ 1 mm;
+boundary-artifact zone 2–3 mm) make columns of `W` collinear — merge cells or lean on the basis.
+Azimuthal resolution is therefore bounded below by a few PSF widths, and smaller cells mean fewer
+voxels: on a real system the standard error of the ROI mean grows as `1/√n` (hidden here by the
+shared seed). Notably, this is the right tool for per-sector claims: the RCA1 analysis showed
+95 % of azimuthal FAI variation is pad-thickness artifact (sector bias vs ROI depth,
+r = −0.972) — wall partial volume — and the wall cancels exactly in the difference.
+
+**The one fatal change: different geometry between the two acquisitions.** Then the anatomical
+cancellation is gone and only the chain structure cancels. This is not hypothetical — it is real
+CT: a patient has no uniform-fat twin; a physical calibration phantom cancels the scanner-side
+chain bias only, and anatomical spill falls back to erosion/GTM. Change composition freely, break
+symmetry freely — as long as both acquisitions change together. Once they differ, the method
+degrades to chain calibration.
+
+---
+
+## Does it need the labels?
+
+Labels serve as geometry only, never as composition truth ("the fat ground truth never enters").
+Three roles; only one is irreplaceable, and it is the twin-acquisition requirement, not a label
+requirement:
+
+| role | label-free substitute | cost |
 |---|---|---|
-| ① 定义未知量的分区（`cell_of`/`FRAC`） | 分割脂肪 + EDT 距离坐标，自己划 cell | 几乎没有——分区本来就是离散化选择 |
-| ② `W` 的 sub-voxel occupancy（3× 超采样） | 图像分割的 voxel 级 mask | contour 误差进入 `W`，但被差分结构压成二阶 |
-| ③ 构造 uniform-fat reference 本身 | **无替代**——需要知道"哪里是脂肪"才能设成 `u` | 孪生采集的固有要求，与分析侧无关 |
+| partition defining the unknowns (`cell_of`/`FRAC`) | fat segmentation + Euclidean distance transform | ≈ none — the partition is a discretization choice |
+| sub-voxel occupancy in `W` (3× supersampling) | voxel-level segmentation mask | contour error enters `W`, suppressed to second order by the difference |
+| constructing the uniform-fat reference | none — you must know where fat is to set it to `u` | inherent to the twin, independent of the analysis side |
 
-**① 分区：cell 只是求积网格。** 未知量其实不是"40 个 cell 的值"，是光滑函数 `t(d)`
-（`d` = 到血管外壁的 Euclidean 距离，shell `k` 覆盖 `(k−1, k]` mm）——
-hat 基已经把它当函数处理了，shell 划分只是 `t(d)` 的求积网格。真实图像上有同样的原料：
-脂肪 mask（阈值/active contour，或 workstation 里描好的 ring）+ 到外壁的 EDT → 距离坐标 →
-任意划 cell。ROI 也一样是任意探针——现在用 label-cell × 两个 erode 深度只是凑方程数，换成
-描出来的 ring 照样是合法的 `W` 行。
+*Partition.* The unknown is really the smooth function `t(d)` (`d` = distance to the outer vessel
+wall; shell `k` covers `(k−1, k]` mm); the hat basis already treats it that way, and the shells
+are just its quadrature grid. A real image supplies the same ingredients: a fat mask (threshold,
+active contour, or traced rings) plus the distance transform. ROIs are arbitrary probes — traced
+rings are legitimate rows of `W`.
 
-**② `W` 的精度：差分恰好让 contour 误差变便宜。** 临床 FAI 里 contour placement 是主导误差
-（0.2 mm × 壁边 5–10 HU/mm 梯度 = 1–2 HU，约 3× 误差棒）——因为原始图像在壁边的梯度是
-+130 HU 对比度撑起来的。但在差分场里，壁是非脂肪，**贡献 ≈ 0**（抵消残底 0.017 HU rms）：
+*`W` accuracy.* The difference makes contour error cheap. In clinical FAI, contour placement is
+the dominant error (0.2 mm × 5–10 HU/mm wall gradient = 1–2 HU, ≈ 3× the error bar) because the
+wall edge carries +130 HU of contrast. In the difference field the wall contributes ≈ 0: a
+mis-included wall voxel only dilutes the cell toward `t_u`; a fat voxel assigned to the
+neighboring cell smooths the profile — the same account as before, `δW` × 15 HU instead of × 650.
+And the solve needs consistency, not truth: the ROI means and `W` use the *same* mask, so a wrong
+mask stays internally consistent and errs only through the geometry-vs-physics mismatch, again
+suppressed by the ±15 HU contrast.
 
-- mask 多圈进一个壁 voxel → 它的差分值 ≈ 0，只稀释信号（把该 cell 往 `t_u` 方向拉一点），
-  不注入壁 HU；
-- 脂肪内部把 voxel 分错相邻 cell → 相当于沿剖面做了一点平滑，和 shell 共线性同类，光滑基
-  本来就吸收这个。
-
-统一的账还是那一笔：`W` 的误差 × 脂肪内 ±15 HU 对比度，而不是 × 650 HU。σ 被 nuisance 化的
-同一个机制，把 occupancy 精度也 nuisance 化了。更强的性质：**解需要的是自洽，不是真值**——
-mask 画错了，但 ROI 均值和 `W` 用的是**同一个** mask，模型内部保持一致，误差只通过"假设几何
-vs 实际物理"的失配进入，而那一项又被 ±15 HU 压着。
-
-**③ 绕不开的那个。** 构造 reference 时必须知道哪些 voxel 是脂肪、把它们设成 `u`——这不是
-分析侧的 label 依赖，是"造孪生"的固有要求。仿真里有 material map，物理校准 phantom 是制造
-出来的（自带图纸 = 自带 label），病人没有——折回上面的结论：真实病人上方法降级为链校准。
+*The irreplaceable one.* Building the reference requires knowing which voxels are fat.
+Simulation has the material map; a manufactured phantom is its own drawing; a patient has
+neither — which closes the loop: on a patient, the method degrades to chain calibration.
