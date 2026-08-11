@@ -1,12 +1,14 @@
 # Why QRM-quality collapses on the PCAT phantom — boundary PVE, the chain bias, and the metric
 
-The verdict (measured 2026-07-28, on the exponential-truth acquisition; the later Gaussian-truth
-swap moved none of the conclusions): the QRM→XCAT collapse is **(1) a nonlinear partial-volume
+The verdict (measured 2026-07-28 on the exponential-truth acquisition; the Gaussian-truth
+acquisition of 2026-08-07 re-ran the same analysis with the verdict unchanged — e.g. erode-8
+n ≥ 200 lipid CCC 0.768 → 0.792): the QRM→XCAT collapse is **(1) a nonlinear partial-volume
 artifact confined to 2–3 mm of any material boundary, and (2) a range-limited metric.** The poly2
 surface is not at fault, and neither is the energy pair. The fix is one argument —
-`pcat_20layer.jl 8` (erode 8 recon px = 2.81 mm) — which takes the water/lipid bias from
-±11.6 pp to ±0.9 pp. This document is the math behind that verdict; the estimator that later
-*superseded* erosion by cancelling the boundary instead is `pcat_profile_diff_math.md`.
+`pcat_20layer.jl 8` (erode 8 recon px = 2.81 mm, replacing the erode-2 default at ≈ ±7 pp) —
+which brings the no-erosion water/lipid bias of ≈ ±11.6 pp under 1 pp (shells ≥ 3, n ≥ 200
+regime; full sweep below). This document is the math behind that verdict; the estimator that
+later *superseded* erosion by cancelling the boundary instead is `pcat_profile_diff_math.md`.
 
 ---
 
@@ -14,17 +16,17 @@ surface is not at fault, and neither is the energy pair. The fix is one argument
 
 Write the two VMI errors as a common mode and a differential,
 `c = (Δh_70 + Δh_150)/2`, `δ = Δh_150 − Δh_70`, where `Δh_E` is the measured-minus-true HU at
-energy `E`. First-order propagation through the poly2 gradients at the PVAT operating point —
-`∂f/∂h_70 = (+0.0314, −0.0249, −0.0065)` and `∂f/∂h_150 = (−0.0330, +0.0234, +0.0096)` per HU
-(w/l/p) — gives
+energy `E`, and let `f = (f_w, f_l, f_p)` be the water/lipid/protein volume fractions delivered
+by the poly2 decode. First-order propagation through the poly2 gradients at the PVAT operating
+point — `∂f/∂h_70 = (+0.0314, −0.0249, −0.0065)` and `∂f/∂h_150 = (−0.0330, +0.0234, +0.0096)`
+per HU (w/l/p) — gives
 
 $$\Delta f \;=\; \underbrace{\big(\partial_{70}f + \partial_{150}f\big)}_{(-0.0016,\ -0.0015,\ +0.0031)}\; c \;+\; \underbrace{\tfrac{1}{2}\big(\partial_{150}f - \partial_{70}f\big)}_{(-0.032,\ +0.024,\ +0.008)}\; \delta$$
 
 Water and lipid pay ≈ 3.2 and 2.4 pp per HU of `δ` and essentially nothing for `c`: anything that
 perturbs the two VMIs *unequally* by a few HU costs several pp. Every mechanism below is read
-through this lever. ⚠️ The blanket statement fails for **protein**: its common-mode gain
-(+0.0031/HU) is 1.9× water's in magnitude, and protein's error is driven by `c` (a −6.5 HU level
-offset → −2.01 pp protein).
+through this lever. **Exception — protein:** its common-mode gain (+0.0031/HU) is 1.9× water's
+in magnitude, and protein's error is driven by `c` (a −6.5 HU level offset → −2.01 pp protein).
 
 ---
 
@@ -46,16 +48,19 @@ chamber blood −0.13 HU — exactly the signature of a water/iodine two-basis V
 lipid-rich, protein-poor material, largest at low keV. Corollaries:
 
 - Feeding poly2 theoretical HU is the mistake, not the surface. The exact-physics linear decoder
-  `f = G^{-1} h` (endpoints: lipid `(−111.695, −81.213)`, protein `(+270.583, +290.098)` HU) is
-  exact at truth HU but **worse on real images** (+8.4 pp lipid vs poly2's −4.2 at erode 2),
-  because it carries no chain correction — and erosion makes it *worse* (+8.4 → +10.5 pp).
+  `f = G^{-1} h` — `h = (h_70, h_150)` the VMI pair, `G` the 2×2 matrix whose columns are the
+  lipid `(−111.695, −81.213)` and protein `(+270.583, +290.098)` HU endpoints (water is the
+  origin by the HU definition) — is exact at truth HU but **worse on real images** (+8.4 pp
+  lipid vs poly2's −4.2 at erode 2), because it carries no chain correction — and erosion makes
+  it *worse* (+8.4 → +10.5 pp).
 - Blood/myocardium HU anchors are dead: those tissues carry no differential to anchor with.
 
 ---
 
 ## Boundary PVE is nonlinear, and it lives in the projection domain
 
-The measured projection is
+The measured projection through source spectrum `S(E)` and linear attenuation `μ` along the
+ray is
 
 $$p \;=\; -\ln \int S(E)\, e^{-\int \mu\, dl}\, dE$$
 
@@ -97,10 +102,11 @@ Shells ≥ 3, `n ≥ 200` voxels per region (exponential-truth acquisition):
 | 4 | 1.41 mm | 35 | −3.15 | 3.52 | 0.639 | +3.42 | 0.546 | 0.347 |
 | 8 | 2.81 mm | 31 | **−0.90** | 2.76 | **0.760** | +0.78 | 0.692 | 0.238 |
 
-Erode 12 (4.22 mm) continues to −0.27 pp / CCC 0.755 at 30 regions. The same-region control (do
-not skip — erosion changes the region set): scored on the identical 36 regions, erode 2 gives
-−6.51 pp / CCC 0.375 and erode 8 gives −0.95 pp / 0.744, so the gain is erosion, not region
-selection. Restricted to the 24 regions with ≥ 500 surviving voxels: **−1.42 pp, RMSE 1.86 pp,
+Deeper erosion saturates rather than reverses — in the shipped script's own filtering regime
+(different region counts: 40/36/30 at erode 2/8/12) the lipid bias runs −7.03 → −0.95 →
+−0.27 pp with CCC 0.367 → 0.744 → 0.755. The same-region control (do not skip — erosion changes
+the region set): scored on the identical 36 regions, erode 2 gives −6.51 pp / CCC 0.375 and
+erode 8 gives −0.95 pp / 0.744, so the gain is erosion, not region selection. Restricted to the 24 regions with ≥ 500 surviving voxels: **−1.42 pp, RMSE 1.86 pp,
 CCC 0.889, slope 1.157** — the honest best number.
 
 Protein moves the *other* way (0.566 → 0.238) because its truth range is 1.64 pp and its error is
@@ -137,8 +143,8 @@ pp — but that 0.59 pp is a **rectification, not a measurement**: 50.9 % of ROI
 and CCC 0.062. On the honest quantity protein is ~100 % physics.
 
 Also on record, dead ends measured so they stay dead: noise-curvature/Jensen bias −0.20 pp
-(closed form −0.033 pp), heavy tails −0.03 pp; PCAT recon noise σ_70 = 10.46, σ_150 = 3.77 HU,
-ρ = 0.574 vs QRM's 9.71 / 2.27 / 0.785 — not a blow-up; and **changing the VMI energy pair buys
+(closed form −0.033 pp), heavy tails −0.03 pp; PCAT recon noise σ_70 = 10.46, σ_150 = 3.77 HU
+with inter-energy noise correlation ρ = 0.574, vs QRM's 9.71 / 2.27 / 0.785 — not a blow-up; and **changing the VMI energy pair buys
 exactly zero**: both cached VMIs are affine in the same two basis images (round-trip
 2.3×10⁻¹³ HU), so every pair spans the same 2-D space and `cond(G) = 16.86` is a coordinate
 statement, not a physical amplifier. One practical note: the HU gate `[−300, 250]` on the poly2
