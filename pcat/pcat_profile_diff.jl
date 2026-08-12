@@ -139,7 +139,11 @@ function hatval(x, j)
 end
 Bg = [hatval(Float64(k), j) for k in 1:NSHELL, j in eachindex(KNOTS)]
 NBASE = length(KNOTS)
-function solve_fat(W, m; basis = true)
+function solve_fat(W, m; basis = true, nvox = nothing)
+    # GLS row weights: σ(Δm_i) ∝ σ_diff/√n_i, so weight each equation by √n_i. With the shared
+    # seed the difference is noise-free and this is a no-op reweighting; with independent seeds
+    # it stops the 30-voxel ROIs polluting the solve (OLS treated them equal to 3000-voxel ones).
+    rw = nvox === nothing ? ones(size(W, 1)) : sqrt.(Float64.(nvox))
     # when the reference uniformized label 29 its difference is nonzero and must be a free
     # column, or its spill would pollute the outer shells' cancellation; with the shell-only
     # reference the column is exactly zero-signal and is dropped (previous behaviour)
@@ -151,7 +155,7 @@ function solve_fat(W, m; basis = true)
             Xs[i, NBASE + j] = sum(W[i, cellidx[("diseased", k)]] * Bg[k, j] for k in 1:NSHELL)
         end
         HAS29 && (Xs[:, end] = W[:, 41])
-        a = qr(Xs) \ m
+        a = qr(rw .* Xs) \ (rw .* m)
         t = fill(NaN, 41)
         for k in 1:NSHELL
             t[cellidx[("healthy", k)]]  = sum(Bg[k, j] * a[j] for j in 1:NBASE)
@@ -163,7 +167,7 @@ function solve_fat(W, m; basis = true)
         nr = HAS29 ? 41 : 40
         keep = [j for j in 1:nr if sum(abs, view(W, :, j)) > 1e-8]
         t = fill(NaN, 41)
-        t[keep] = qr(W[:, keep]) \ m
+        t[keep] = qr(rw .* W[:, keep]) \ (rw .* m)
         (t = t, res = sqrt(mean(abs2, W[:, keep] * t[keep] .- m)))
     end
 end
@@ -195,12 +199,13 @@ for e in ERODES
     end
     md70 = [mean(H70[c] - R70[c] for c in r) for r in rois]
     md150 = [mean(H150[c] - R150[c] for c in r) for r in rois]
+    nvox = [length(r) for r in rois]
     @printf("\n=== erode %d px: %d ROIs%s ===\n", e, length(rois),
             HAS29 ? " (+ label-29 free column)" : "")
     local kept
     for (σxy, σz) in SIGMAS
         W = build_Wfat(rois, σxy, σz)
-        s70 = solve_fat(W, md70); s150 = solve_fat(W, md150)
+        s70 = solve_fat(W, md70; nvox); s150 = solve_fat(W, md150; nvox)
         rows = NamedTuple[]
         for (i, (g, k)) in enumerate(CELLS)
             isnan(s70.t[i]) && continue
