@@ -127,9 +127,20 @@ Erosion stops mattering: boundary spill is cancelled, not avoided (the standard 
 2.81 mm of erosion to bring the bias from ±11.6 to ±0.9 pp).
 
 Honesty, as stated in the script header. The shared seed cancels photon noise too —
-simulator-only; a real repeat scan pays `√2` on the standard error of the mean. But the term that
-defeated the forward models is the chain's *deterministic* structure, and a physical calibration
-phantom cancels that as well — standard reference-phantom practice. The recovered profile lives
+simulator-only; a real repeat scan pays `√2` on the standard error of the mean. **Measured**
+(2026-08-12, reference re-simulated with an independent seed via the new `PCAT_SEED` knob;
+artifacts `pcat_profile_diff_seed7777.{csv,png}`): the per-voxel cancellation floor rises from
+0.017 to **14.80 HU rms — exactly `√2 · σ_70` (14.79)** — pure variance, zero bias (mean
++0.03 HU). The deliverable at the primary kernel becomes **CCC 0.87 / 0.93 / 0.82 (w/l/p),
+RMSE 1.7 / 1.4 / 0.33 pp, bias ≤ 0.5 pp, at erode 0** — the deterministic cancellation survives
+independent noise (bias stays sub-pp); the price is variance only. Two design consequences:
+(1) the erosion preference flips — erosion now only costs voxels (erode 4 collapses to CCC
+0.17–0.38), so the noisy variant runs at erode 0; (2) the kernel is no longer a free nuisance
+when ROIs are noisy (σ sweep spreads water CCC 0.81–0.90 at erode 0). On a physical phantom the
+reference can be scanned `k` times, dropping the penalty from `√2` toward 1
+(`σ_diff² = σ_actual² + σ_ref²/k`). The term that defeated the forward models is the chain's
+*deterministic* structure, and a physical calibration phantom cancels that as well — standard
+reference-phantom practice. The recovered profile lives
 in chain units; its 4.4 HU global offset from theoretical NIST HU is the chain's own fat-level
 bias, absorbed by poly2's convention, not an estimator error (the gap between the bold and faint
 dashed truth curves in the figure).

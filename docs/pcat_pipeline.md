@@ -70,6 +70,7 @@ all artifacts land in `pcat/pcat_ct/`.
 | `PCAT_ACQ` | `pcat_acq_shell.jls` | which cached acquisition downstream scripts read |
 | `PCAT_ACQ_REF` | `pcat_acq_uniform.jls` | the reference twin (difference estimator) |
 | `PCAT_COMPOSITION_CSV` / `PCAT_SIM_CACHE` | — | override composition / cache name at sim time (how the reference was made) |
+| `PCAT_SEED` | 4242 | acquisition noise seed — one fixed seed per acquisition; differ it between actual and reference for the independent-noise variant |
 | `PCAT_PROFILE_MODEL` | `gauss` | composition-design profile family (`exp` = archived reference) |
 | `ERODE` / `PCAT_SHELL_MIN` / `PCAT_NMIN_STAT` | 8 / 3 / 500 | the 20-layer deliverable rule |
 | `PCAT_TV_PENALTY` / `PCAT_TV_LAMBDA` | `huber` / 12.12 | penalty family (`l2_2nd` @ 1e4 = never-worse alternative) |
