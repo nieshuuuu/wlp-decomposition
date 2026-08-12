@@ -184,7 +184,8 @@ const F_OFF = ANCH.off
         100F_OFF[1], 100F_OFF[2], 100F_OFF[3])
 decode_cal(h70, h150) = collect(decode_mean(h70, h150)) .- F_OFF
 
-const SIGMAS = [(0.5, 0.4), (0.7, 0.4), (0.9, 0.5)]
+const SIGMAS = [Tuple(parse.(Float64, split(p, ","))) for p in
+                split(get(ENV, "PCAT_PVC_SIGMAS", "0.5,0.4;0.7,0.4;0.9,0.5"), ";")]
 results = Dict{Int, Any}()
 for e in ERODES
     rois = Vector{Vector{CartesianIndex{3}}}()
