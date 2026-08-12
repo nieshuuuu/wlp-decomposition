@@ -7,7 +7,7 @@
 # The map is voxel-level (fat↔fat blur remains visible); it is defined on the fat, so the second
 # row is black outside it where the voxel-decode figure showed the full gated field.
 import CairoMakie as CM
-using Statistics: mean, median, quantile
+using Statistics: mean, median, quantile, std, cor
 using Printf: @printf
 include(joinpath(@__DIR__, "pcat_common.jl"))
 
@@ -37,6 +37,29 @@ R70V = Float64.(DR.hu_lo); R150V = Float64.(DR.hu_hi)
 A = pcat_diff_anchor(R70V, R150V, DR.gt, m3, ZR, MODEL)
 @printf("anchor: TU %.2f / %.2f HU, decode offset %+.2f/%+.2f/%+.2f pp\n",
         A.TU70, A.TU150, 100A.off[1], 100A.off[2], 100A.off[3])
+
+# With PCAT_DIFF_TV the noise model must describe the DIFFERENCE field, not a single scan:
+# √2 × this chain's Σ, measured in place from the difference itself (far-from-fat = pure noise).
+# The card's σ(HU) is QRM-fitted single-scan — 3× too small in weight for this field.
+MODEL_DIFF = if DIFF_TV
+    fatocc = [(40 <= Int(l) <= 75) || (88 <= Int(l) <= 127) || Int(l) == 29 for l in m3]
+    DF = sqrt.(pcat_edt3sq(fatocc, PX_MM, DZ_MM))
+    ctr = (size(m3, 1) + 1) / 2
+    far = [c for c in CartesianIndices(m3) if DF[c] > 6.0 &&
+           hypot((c[1] - ctr) * PX_MM, (c[2] - ctr) * PX_MM) < 70.0 &&
+           first(ZR) <= c[3] <= last(ZR)]
+    dd70 = [H70V[c] - R70V[c] for c in far]; dd150 = [H150V[c] - R150V[c] for c in far]
+    σ70m, σ150m, ρm = std(dd70), std(dd150), cor(dd70, dd150)
+    @printf("difference-field noise, measured in place: σ70 %.2f  σ150 %.2f  ρ %.3f\n",
+            σ70m, σ150m, ρm)
+    M2 = deepcopy(MODEL)
+    M2["noise"]["sigma_quad_low"]  = [0.0, 0.0, σ70m]
+    M2["noise"]["sigma_quad_high"] = [0.0, 0.0, σ150m]
+    M2["noise"]["rho"] = ρm
+    M2
+else
+    MODEL
+end
 
 lab = m3[:, :, Z]
 hlo = H70V[:, :, Z]; hhi = H150V[:, :, Z]
@@ -73,7 +96,7 @@ for i in eachindex(lab)
     isfat(l) || continue
     hc70 = A.TU70 + (hlo[i] - rlo[i]); hc150 = A.TU150 + (hhi[i] - rhi[i])
     if DIFF_TV
-        f0, σ = wlp_sigma_f(hc70, hc150, MODEL, dec.raw)
+        f0, σ = wlp_sigma_f(hc70, hc150, MODEL_DIFF, dec.raw)
         any(isnan, f0) && continue
         rl2[i] = f0[2]; rp2[i] = f0[3]; wl2[i] = 1/σ[2]^2; wp2[i] = 1/σ[3]^2; val2[i] = true
     else
