@@ -10,7 +10,7 @@ truth for the algorithm; the script is the implementation (branch
 
 The chain is linear in the reconstruction, so the mean of any probe region is
 
-$$m_i \;=\; \underbrace{\sum_{r\in\mathrm{fat}} t_r\, W[i,r]}_{\text{fat cells}} \;+\; \underbrace{C_i}_{\text{everything else}}$$
+$$m_i \;=\; \sum_{r\in\mathrm{fat}} t_r\, W[i,r] \;+\; C_i$$
 
 - `m_i` — VMI mean over probe region `ROI_i`, in HU; one per energy (70 / 150 keV), superscript
   omitted.
@@ -71,14 +71,26 @@ Because the Gaussian is symmetric this equals the ROI mean of `G_σ * χ_r` — 
 definition above — but costs one blur per ROI instead of one per cell. Ground truth never enters
 `W`: geometry plus a nuisance kernel.
 
-Structure: the radially symmetric decay lives in the *kernel* (isotropic in-plane, separate σ_z),
-not in `W` — `W[i,r]` is that kernel sandwiched between two actual shapes, a Gram-matrix element
-with no symmetry of its own, which is why arbitrary partitions need no change here. For the
-concentric shells it comes out near-banded: each row peaks at its own shell and decays into the
-neighbors over ~σ, and with 1 mm shells vs σ ≈ 0.5–0.9 mm the adjacent columns are nearly
-parallel — the geometric origin of the Rousset collinearity that step 3's basis absorbs. The true
-PSF is not Gaussian (FBP negative lobes, shift variance); that shape error is exactly the `δW`
-the ±15 HU contrast suppresses.
+Concretely, `W` is a table of numbers, not a formula. The blur turns cell `r`'s shape into a soft
+footprint `(G_σ * χ_r)(v)` — equal to 1 deep inside the cell, decaying like a Gaussian tail
+outside — so every voxel's value is a weighted average of the cell levels, and averaging over the
+ROI averages the weights. Worked 1-D example (1 mm shells, a voxel at the middle of shell `k`):
+at σ = 0.5 mm its value is 68 % own shell, 16 % each neighbor, 0.1 % next-but-one; at
+σ = 0.9 mm, 42 % / 24 % / 4.5 %. The real `W` is this arithmetic averaged over the actual 3-D
+ROI shape, so it comes out near-banded — each row puts ≈ 0.4–0.7 on its own shell and spreads
+the rest over the neighbors — and with 1 mm shells the adjacent columns are nearly parallel, the
+geometric origin of the collinearity that step 3's basis absorbs. `W` is exactly Rousset's
+**geometric transfer matrix** (GTM) from PET partial-volume correction, built here on fractional
+occupancy; `Δm = W Δt` reads "each measured ROI mean is a known weighted average of the unknown
+cell levels — invert the averaging."
+
+Two structural remarks. The radially symmetric decay lives in the *kernel* (isotropic in-plane,
+separate σ_z), not in `W`: `W[i,r]` is that kernel sandwiched between two actual shapes, a
+Gram-matrix element with no symmetry of its own — which is why arbitrary partitions need no
+change here. And the σ sweep moves `W`'s diagonal from ≈ 0.68 to ≈ 0.42 while the answer barely
+moves: that is the quantitative meaning of "the kernel is a nuisance" (a `W` error multiplies
+±15 HU). The true PSF is not Gaussian (FBP negative lobes, shift variance); that shape error is
+exactly the `δW` the same contrast suppresses.
 
 **3 — Unmix on a smooth basis.** Solving all 40 shells directly hits 1-mm-shell collinearity
 (adjacent columns of `W` nearly parallel — Rousset 1998). The profile is smooth, so expand each

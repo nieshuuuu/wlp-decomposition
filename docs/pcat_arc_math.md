@@ -2,7 +2,9 @@
 
 One forward model, three inverse problems against it. The whole arc is the composition
 
-$$y(d) \;\xrightarrow{\ \S3\ \mathrm{design}^{-1}} \; t^\* \;\xrightarrow{\ \S2\ \mathrm{chain}} \; (h_{70}, h_{150}) \;\xrightarrow{\ \S4,\S5\ \mathrm{decode}} \; \hat f \;\xrightarrow{\ \S6\ \mathrm{score}} \; \mathrm{CCC}$$
+$$y(d) \;\to\; t^\* \;\to\; (h_{70},\, h_{150}) \;\to\; \hat f \;\to\; \mathrm{CCC}$$
+
+(design §3 → chain §2 → decode §4–§5 → score §6)
 
 where `y(d)` is the Oxford clinical FAI gradient, `t*` the phantom's designed truth, `h` the two
 reconstructed VMIs, and `f̂` the recovered water/lipid/protein fractions. Section 3 inverts the
@@ -80,7 +82,9 @@ the chain bias is baked into its coefficients (feeding it theoretical HU, or rep
 exact-physics `G^{-1}`, is measurably worse). Its error budget is governed by one lever, the
 common-mode / differential decomposition (`c = (Δh_70+Δh_150)/2`, `δ = Δh_150 − Δh_70`):
 
-$$\Delta f \;=\; \underbrace{(\partial_{70}f + \partial_{150}f)}_{\approx\,0\ \text{(w,l)}}\, c \;+\; \underbrace{\tfrac{1}{2}(\partial_{150}f - \partial_{70}f)}_{(-3.2,\ +2.4,\ +0.8)\ \mathrm{pp/HU}}\, \delta$$
+$$\Delta f \;=\; g_c\, c + g_\delta\, \delta, \qquad g_c = \partial_{70}f + \partial_{150}f, \qquad g_\delta = \tfrac{1}{2}\big(\partial_{150}f - \partial_{70}f\big)$$
+
+with `g_c ≈ 0` for water and lipid and `g_δ = (−3.2, +2.4, +0.8)` pp/HU (w/l/p).
 
 Tier 2's boundary term feeds `δ` directly, so the decode fails within 2–3 mm of every boundary —
 a **geometric** problem: no penalty family repairs it (`continuous_penalty_design.md`), erosion
