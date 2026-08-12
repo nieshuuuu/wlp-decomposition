@@ -138,7 +138,17 @@ independent noise (bias stays sub-pp); the price is variance only. Two design co
 0.17–0.38), so the noisy variant runs at erode 0; (2) the kernel is no longer a free nuisance
 when ROIs are noisy (σ sweep spreads water CCC 0.81–0.90 at erode 0). On a physical phantom the
 reference can be scanned `k` times, dropping the penalty from `√2` toward 1
-(`σ_diff² = σ_actual² + σ_ref²/k`). The term that defeated the forward models is the chain's
+(`σ_diff² = σ_actual² + σ_ref²/k`). **Measured at k = 3** (seeds 7777/8888/9999 averaged;
+GLS row weights `√n_i` in the solve; kernel at the measured ESF σ): CCC
+**0.92 / 0.96 / 0.88–0.89** (w/l/p) at erode 0 — water and lipid clear 0.9, protein's
+deterministic floor (`r = a + c(1+1/k)` fit gives CCC ≈ 0.891 even at k→∞) is kernel-model error,
+the remaining principled lever being a measured non-Gaussian kernel for `W`. Per voxel, the
+no-knob empirical-Bayes shrinkage to per-label precision-weighted means (`PCAT_DIFF_SHRINK=1`)
+reaches **98th-percentile |error| 4.5 / 3.7 / 0.7 %** — at label-scale effective resolution (on
+real anatomy such a map smooths away focal deviations; say so in captions). Region-level numbers
+must come from the solve or the shrinkage map, **never from a TV map**: per-label means off the
+TV map are biased (protein CCC 0.18, bias +1.2 pp — TV mixes neighboring labels), while the
+shrinkage map, which never mixes across labels, keeps them clean. The term that defeated the forward models is the chain's
 *deterministic* structure, and a physical calibration phantom cancels that as well — standard
 reference-phantom practice. The recovered profile lives
 in chain units; its 4.4 HU global offset from theoretical NIST HU is the chain's own fat-level
