@@ -264,7 +264,7 @@ if STAGE in ("all", "sim") || !isfile(SIMCACHE)
     end
     phantom = BS.Phantom(to_gpu(ph.slab), mg.mats, (VOXMM / 10, VOXMM / 10, VOXMM / 10))
     @info "simulating 80/140 kVp, $(RECON_N)^2 @ $(RECON_FOV_CM) cm FOV ($(round(RECON_FOV_CM*10/RECON_N,digits=3)) mm/px)"
-    t = @elapsed acq = run_acq(phantom; seed = 4242)
+    t = @elapsed acq = run_acq(phantom; seed = parse(Int, get(ENV, "PCAT_SEED", "4242")))
     @info "acquisition done in $(round(t/60,digits=1)) min"
     serialize(SIMCACHE, (hu_lo = Array(acq.hu_lo), hu_hi = Array(acq.hu_hi),
                          geom = acq.geom, slab = ph.slab, z0 = ph.z0, gt = mg.gt))
