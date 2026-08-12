@@ -14,6 +14,7 @@ include(joinpath(@__DIR__, "pcat_common.jl"))
 const D = pcat_load(get(ENV, "PCAT_ACQ", "pcat_acq_shell.jls"))
 const DR = pcat_load(get(ENV, "PCAT_ACQ_REF", "pcat_acq_uniform.jls"))
 const MODEL = pcat_model()
+const ERRSCALE = parse(Float64, get(ENV, "PCAT_ERR_SCALE", "0.02"))  # fraction units
 
 m3 = pcat_label_grid(D)
 ZR, _ = pcat_valid_z(D, m3; trim = 0)
@@ -91,13 +92,14 @@ for (col, (s, name, GT, DE)) in enumerate(MATS)
         (pcat[i] && !isnan(DE[i]) && !isnan(GT[i])) && (dif[i] = DE[i] - GT[i])
     end
     ax3 = CM.Axis(fig[3, col]; aspect = CM.DataAspect(),
-        title = "recovered − truth, PCAT only (±0.02, clipped)\nmean $(round(100*mean(filter(!isnan, dif)), digits=2)) %",
+        title = "recovered − truth, PCAT only (±$(round(Int, 100ERRSCALE)) %, clipped)\nmean $(round(100*mean(filter(!isnan, dif)), digits=2)) %",
         titlesize = 15)
     CM.heatmap!(ax3, disp(crop(gtw) .* 0 .+ 0.0); colormap = [CM.RGBf(.15,.15,.15)], colorrange = (0,1))
-    hd = CM.heatmap!(ax3, disp(crop(dif)); colormap = :balance, colorrange = (-0.02, 0.02),
+    hd = CM.heatmap!(ax3, disp(crop(100 .* dif)); colormap = :balance,
+                     colorrange = (-100ERRSCALE, 100ERRSCALE),
                      nan_color = :transparent)   # out-of-range saturates at the end colours
     CM.hidedecorations!(ax3)
-    col == 3 && CM.Colorbar(fig[3, 4], hd; label = "recovered − truth", width = 12)
+    col == 3 && CM.Colorbar(fig[3, 4], hd; label = "recovered − truth (%)", width = 12)
 end
 CM.Label(fig[0, :],
     "PCAT decomposition: ground truth vs recovered map — slice z=$Z, " *
