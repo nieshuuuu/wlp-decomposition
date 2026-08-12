@@ -7,14 +7,24 @@
 # The map is voxel-level (fat↔fat blur remains visible); it is defined on the fat, so the second
 # row is black outside it where the voxel-decode figure showed the full gated field.
 import CairoMakie as CM
-using Statistics: mean, median
+using Statistics: mean, median, quantile
 using Printf: @printf
 include(joinpath(@__DIR__, "pcat_common.jl"))
 
 const D = pcat_load(get(ENV, "PCAT_ACQ", "pcat_acq_shell.jls"))
 const DR = pcat_load(get(ENV, "PCAT_ACQ_REF", "pcat_acq_uniform.jls"))
 const MODEL = pcat_model()
-const ERRSCALE = parse(Float64, get(ENV, "PCAT_ERR_SCALE", "0.02"))  # fraction units
+# PCAT_ERR_SCALE: numeric (fraction units) for a fixed shared scale, or "auto" (default) for a
+# per-material robust scale — 98th percentile of |recovered − truth|, rounded up to 1 sig. digit.
+const ERRSCALE_ENV = get(ENV, "PCAT_ERR_SCALE", "auto")
+function err_scale(dif)
+    v = [abs(x) for x in dif if !isnan(x)]
+    (isempty(v) || maximum(v) == 0) && return 0.02
+    q = quantile(v, 0.98)
+    m = 10.0^floor(log10(q))
+    ceil(q / m) * m
+end
+const DIFF_TV = get(ENV, "PCAT_DIFF_TV", "0") == "1"  # weighted TV on the difference-decoded fractions
 
 m3 = pcat_label_grid(D)
 ZR, _ = pcat_valid_z(D, m3; trim = 0)
@@ -51,16 +61,36 @@ tl, tp = wlp_tv!(rl, rp, wl, wp, val; λ = wlp_lambda_map(MODEL, rl, rp, val),
 for i in eachindex(lab)
     val[i] && ((dew[i], del[i], dep[i]) = wlp_simplex(tl[i], tp[i]))
 end
-# fat voxels: the uniform-fat difference recovery replaces the reader
+# fat voxels: the uniform-fat difference recovery replaces the reader. With PCAT_DIFF_TV=1 the
+# delivered reader's weighted TV runs on the difference-decoded UNCLAMPED fractions before the
+# simplex — smoothing ahead of the clamp is what removes the rectification (Jensen) bias, and on
+# the difference field the boundary bias TV used to smear is already cancelled.
+rl2 = zeros(size(lab)); rp2 = zeros(size(lab))
+wl2 = zeros(size(lab)); wp2 = zeros(size(lab)); val2 = falses(size(lab))
 for i in eachindex(lab)
     l = Int(lab[i])
     haskey(D.gt, l) && ((gtw[i], gtl[i], gtp[i]) = D.gt[l])
     isfat(l) || continue
     hc70 = A.TU70 + (hlo[i] - rlo[i]); hc150 = A.TU150 + (hhi[i] - rhi[i])
-    f0 = dec.raw(hc70, hc150)
-    any(isnan, f0) && continue
-    f = collect(wlp_simplex(f0[2], f0[3])) .- A.off
-    dew[i], del[i], dep[i] = f
+    if DIFF_TV
+        f0, σ = wlp_sigma_f(hc70, hc150, MODEL, dec.raw)
+        any(isnan, f0) && continue
+        rl2[i] = f0[2]; rp2[i] = f0[3]; wl2[i] = 1/σ[2]^2; wp2[i] = 1/σ[3]^2; val2[i] = true
+    else
+        f0 = dec.raw(hc70, hc150)
+        any(isnan, f0) && continue
+        f = collect(wlp_simplex(f0[2], f0[3])) .- A.off
+        dew[i], del[i], dep[i] = f
+    end
+end
+if DIFF_TV
+    tl2, tp2 = wlp_tv!(rl2, rp2, wl2, wp2, val2; λ = wlp_lambda_map(MODEL, rl2, rp2, val2),
+                       iters = dec.iters, eps = dec.eps)
+    for i in eachindex(lab)
+        val2[i] || continue
+        f = collect(wlp_simplex(tl2[i], tp2[i])) .- A.off
+        dew[i], del[i], dep[i] = f
+    end
 end
 
 pcat = [(40 <= Int(l) < LUM0) || (88 <= Int(l) <= 127) for l in lab]
@@ -83,7 +113,7 @@ for (col, (s, name, GT, DE)) in enumerate(MATS)
     CM.heatmap!(ax1, disp(crop(GT)); colormap = :jet, colorrange = (lo, hi), nan_color = :transparent)
     CM.hidedecorations!(ax1)
     ax2 = CM.Axis(fig[2, col]; aspect = CM.DataAspect(),
-        title = "recovered $name (70/150 keV)\nfat = difference recovery; elsewhere = poly2+TV reader", titlesize = 15)
+        title = "recovered $name (70/150 keV)\nfat = difference recovery$(DIFF_TV ? " + TV" : ""); elsewhere = poly2+TV reader", titlesize = 15)
     hm = CM.heatmap!(ax2, disp(crop(DE)); colormap = :jet, colorrange = (lo, hi), nan_color = :black)
     CM.hidedecorations!(ax2)
     CM.Colorbar(fig[4, col], hm; vertical = false, height = 11, label = "volume fraction")
@@ -91,15 +121,16 @@ for (col, (s, name, GT, DE)) in enumerate(MATS)
     for i in eachindex(lab)
         (pcat[i] && !isnan(DE[i]) && !isnan(GT[i])) && (dif[i] = DE[i] - GT[i])
     end
-    ax3 = CM.Axis(fig[3, col]; aspect = CM.DataAspect(),
-        title = "recovered − truth, PCAT only (±$(round(Int, 100ERRSCALE)) %, clipped)\nmean $(round(100*mean(filter(!isnan, dif)), digits=2)) %",
+    S = ERRSCALE_ENV == "auto" ? err_scale(dif) : parse(Float64, ERRSCALE_ENV)
+    ax3 = CM.Axis(fig[3, col][1, 1]; aspect = CM.DataAspect(),
+        title = "recovered − truth, PCAT only (±$(round(100S, sigdigits=2)) %, clipped)\nmean $(round(100*mean(filter(!isnan, dif)), digits=2)) %",
         titlesize = 15)
     CM.heatmap!(ax3, disp(crop(gtw) .* 0 .+ 0.0); colormap = [CM.RGBf(.15,.15,.15)], colorrange = (0,1))
     hd = CM.heatmap!(ax3, disp(crop(100 .* dif)); colormap = :balance,
-                     colorrange = (-100ERRSCALE, 100ERRSCALE),
+                     colorrange = (-100S, 100S),
                      nan_color = :transparent)   # out-of-range saturates at the end colours
     CM.hidedecorations!(ax3)
-    col == 3 && CM.Colorbar(fig[3, 4], hd; label = "recovered − truth (%)", width = 12)
+    CM.Colorbar(fig[3, col][1, 2], hd; label = col == 3 ? "recovered − truth (%)" : "", width = 10)
 end
 CM.Label(fig[0, :],
     "PCAT decomposition: ground truth vs recovered map — slice z=$Z, " *
@@ -110,6 +141,6 @@ println("figure -> ", joinpath(OUT, "pcat_maps_recovered.png"))
 
 for (s, name, GT, DE) in MATS
     d = [DE[i] - GT[i] for i in eachindex(lab) if pcat[i] && !isnan(DE[i]) && !isnan(GT[i])]
-    @printf("%-8s n=%6d  mean(recovered-truth) = %+6.3f   median = %+6.3f\n",
-            name, length(d), mean(d), median(d))
+    @printf("%-8s n=%6d  mean(recovered-truth) = %+6.3f   median = %+6.3f   rms = %6.3f\n",
+            name, length(d), mean(d), median(d), sqrt(mean(abs2, d)))
 end
