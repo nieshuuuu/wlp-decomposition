@@ -40,24 +40,28 @@ for z in 1:NZ, j in 1:NY, i in 1:NX
     vess[i, j, z] = inZ(z) && inFOV(i, j) && H70[i, j, z] > -30.0 && Bfat[i, j, z] > 0.45
 end
 # 6-connected components; keep components spanning ≥ 8 slices (tubes, not specks)
-comp = zeros(Int32, NX, NY, NZ)
-ncomp = 0
-let stack = Vector{NTuple{3,Int}}()
-    for z in 1:NZ, j in 1:NY, i in 1:NX
-        (vess[i, j, z] && comp[i, j, z] == 0) || continue
-        ncomp += 1
-        push!(stack, (i, j, z)); comp[i, j, z] = ncomp
+function flood_components(mask)
+    nx, ny, nz = size(mask)
+    cc = zeros(Int32, nx, ny, nz)
+    n = 0
+    stack = Vector{NTuple{3,Int}}()
+    for z in 1:nz, j in 1:ny, i in 1:nx
+        (mask[i, j, z] && cc[i, j, z] == 0) || continue
+        n += 1
+        push!(stack, (i, j, z)); cc[i, j, z] = n
         while !isempty(stack)
             (a, b, c) = pop!(stack)
             for (da, db, dc) in ((1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1))
                 p, q, r = a+da, b+db, c+dc
-                (1 <= p <= NX && 1 <= q <= NY && 1 <= r <= NZ) || continue
-                (vess[p, q, r] && comp[p, q, r] == 0) || continue
-                comp[p, q, r] = Int32(ncomp); push!(stack, (p, q, r))
+                (1 <= p <= nx && 1 <= q <= ny && 1 <= r <= nz) || continue
+                (mask[p, q, r] && cc[p, q, r] == 0) || continue
+                cc[p, q, r] = Int32(n); push!(stack, (p, q, r))
             end
         end
     end
+    (cc, n)
 end
+comp, ncomp = flood_components(vess)
 zspan = Dict{Int,Set{Int}}(); csize = Dict{Int,Int}()
 for z in 1:NZ, j in 1:NY, i in 1:NX
     c = Int(comp[i, j, z]); c == 0 && continue
