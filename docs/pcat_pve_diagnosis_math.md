@@ -21,7 +21,10 @@ by the poly2 decode. First-order propagation through the poly2 gradients at the 
 point — `∂f/∂h_70 = (+0.0314, −0.0249, −0.0065)` and `∂f/∂h_150 = (−0.0330, +0.0234, +0.0096)`
 per HU (w/l/p) — gives
 
-$$\Delta f \;=\; \underbrace{\big(\partial_{70}f + \partial_{150}f\big)}_{(-0.0016,\ -0.0015,\ +0.0031)}\; c \;+\; \underbrace{\tfrac{1}{2}\big(\partial_{150}f - \partial_{70}f\big)}_{(-0.032,\ +0.024,\ +0.008)}\; \delta$$
+$$\Delta f \;=\; g_c\, c + g_\delta\, \delta, \qquad g_c = \partial_{70}f + \partial_{150}f, \qquad g_\delta = \tfrac{1}{2}\big(\partial_{150}f - \partial_{70}f\big)$$
+
+with the gain vectors evaluating to `g_c = (−0.0016, −0.0015, +0.0031)` and
+`g_δ = (−0.032, +0.024, +0.008)` per HU (w/l/p).
 
 Water and lipid pay ≈ 3.2 and 2.4 pp per HU of `δ` and essentially nothing for `c`: anything that
 perturbs the two VMIs *unequally* by a few HU costs several pp. Every mechanism below is read
