@@ -161,6 +161,16 @@ disp(A) = reverse(A; dims = 2)
 RNG = Dict(:w => (0.0, 1.0), :l => (0.0, 1.0), :p => (0.0, 0.12))
 MATS = ((:w, "water", gtw, dew), (:l, "lipid", gtl, del), (:p, "protein", gtp, dep))
 
+# ONE shared error scale across the three materials (auto = max of their robust scales)
+ALLDIF = map(MATS) do (s, name, GT, DE)
+    dif = fill(NaN, size(lab))
+    for i in eachindex(lab)
+        (pcat[i] && !isnan(DE[i]) && !isnan(GT[i])) && (dif[i] = DE[i] - GT[i])
+    end
+    dif
+end
+S_ERR = ERRSCALE_ENV == "auto" ? maximum(err_scale.(ALLDIF)) : parse(Float64, ERRSCALE_ENV)
+
 fig = CM.Figure(size = (1560, 1420))
 for (col, (s, name, GT, DE)) in enumerate(MATS)
     lo, hi = RNG[s]
@@ -174,20 +184,16 @@ for (col, (s, name, GT, DE)) in enumerate(MATS)
     hm = CM.heatmap!(ax2, disp(crop(DE)); colormap = :jet, colorrange = (lo, hi), nan_color = :black)
     CM.hidedecorations!(ax2)
     CM.Colorbar(fig[4, col], hm; vertical = false, height = 11, label = "volume fraction")
-    dif = fill(NaN, size(lab))
-    for i in eachindex(lab)
-        (pcat[i] && !isnan(DE[i]) && !isnan(GT[i])) && (dif[i] = DE[i] - GT[i])
-    end
-    S = ERRSCALE_ENV == "auto" ? err_scale(dif) : parse(Float64, ERRSCALE_ENV)
+    dif = ALLDIF[col]
     ax3 = CM.Axis(fig[3, col][1, 1]; aspect = CM.DataAspect(),
-        title = "recovered − truth, PCAT only (±$(round(100S, sigdigits=2)) %, clipped)\nmean $(round(100*mean(filter(!isnan, dif)), digits=2)) %",
+        title = "recovered − truth, PCAT only (±$(round(100S_ERR, sigdigits=2)) %, clipped)\nmean $(round(100*mean(filter(!isnan, dif)), digits=2)) %",
         titlesize = 15)
     CM.heatmap!(ax3, disp(crop(gtw) .* 0 .+ 0.0); colormap = [CM.RGBf(.15,.15,.15)], colorrange = (0,1))
     hd = CM.heatmap!(ax3, disp(crop(100 .* dif)); colormap = :balance,
-                     colorrange = (-100S, 100S),
+                     colorrange = (-100S_ERR, 100S_ERR),
                      nan_color = :transparent)   # out-of-range saturates at the end colours
     CM.hidedecorations!(ax3)
-    CM.Colorbar(fig[3, col][1, 2], hd; label = col == 3 ? "recovered − truth (%)" : "", width = 10)
+    col == 3 && CM.Colorbar(fig[3, col][1, 2], hd; label = "recovered − truth (%)", width = 10)
 end
 CM.Label(fig[0, :],
     "PCAT decomposition: ground truth vs recovered map — slice z=$Z, " *
