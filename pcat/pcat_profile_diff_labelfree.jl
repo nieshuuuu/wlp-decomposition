@@ -61,7 +61,16 @@ function flood_components(mask)
     end
     (cc, n)
 end
-comp, ncomp = flood_components(vess)
+# morphological closing before labelling: bridge 1-voxel gaps (recon slices break thin tubes),
+# then assign component ids back to the original vessel voxels
+dv = pcat_edt3sq(vess, PX_MM, DZ_MM)
+vdil = [dv[i] <= (1.5 * PX_MM)^2 for i in eachindex(dv)]
+vdil = reshape(vdil, size(vess))
+compd, ncomp = flood_components(vdil)
+comp = zeros(Int32, NX, NY, NZ)
+for i in eachindex(vess)
+    vess[i] && (comp[i] = compd[i])
+end
 zspan = Dict{Int,Set{Int}}(); csize = Dict{Int,Int}()
 for z in 1:NZ, j in 1:NY, i in 1:NX
     c = Int(comp[i, j, z]); c == 0 && continue
@@ -185,9 +194,14 @@ function solve_lf(W, m, nvox)
     t
 end
 
-# anchor from the reference's own image-segmented deep fat; u is the reference design input
+# anchor from the reference's own image-segmented deep fat NEAR THE VESSELS — body-wall fat is
+# not uniformized in the reference and must not enter the anchor (self-limiting via the image's
+# own detected vessels; no labels)
 uref = unique(values(DR.gt)); length(uref) == 1 || error("reference gt not uniform")
 deepfat = erode_mask(fatmask, 8)
+for c in CartesianIndices(deepfat)
+    deepfat[c] = deepfat[c] && DVES[c] <= 20.0
+end
 TU70 = mean(R70[c] for c in CartesianIndices(deepfat) if deepfat[c])
 TU150 = mean(R150[c] for c in CartesianIndices(deepfat) if deepfat[c])
 dec = pcat_decoder(MODEL)
@@ -203,9 +217,11 @@ W = build_W(rois, σk...)
 t70 = solve_lf(W, md70, nvox); t150 = solve_lf(W, md150, nvox)
 
 # ── scoring (labels allowed from here on) ─────────────────────────────────────────────
+# PCAT-only truth (same scoring region as the label-based pipeline)
 gtvol = (w = fill(NaN, NX, NY, NZ), l = fill(NaN, NX, NY, NZ), p = fill(NaN, NX, NY, NZ))
 for c in CartesianIndices(m3)
     l = Int(m3[c])
+    ((40 <= l < LUM0) || (88 <= l <= 127)) || continue
     haskey(D.gt, l) || continue
     gtvol.w[c], gtvol.l[c], gtvol.p[c] = D.gt[l]
 end
