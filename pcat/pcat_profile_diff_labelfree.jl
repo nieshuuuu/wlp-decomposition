@@ -9,7 +9,7 @@
 # Purpose: measure how much of pcat_profile_diff.jl's accuracy is bought with known geometry.
 import CairoMakie as CM
 using Statistics: mean, quantile
-using LinearAlgebra: qr
+using LinearAlgebra: qr, ColumnNorm
 using Printf: @printf
 include(joinpath(@__DIR__, "pcat_common.jl"))
 
@@ -173,7 +173,10 @@ function solve_lf(W, m, nvox)
         Xs[i, (n-1)*NB + j] = sum(W[i, cellid(n, k)] * Bg[k, j] for k in 1:NSH)
     end
     Xs[:, end] = W[:, FARCELL]
-    a = qr(rw .* Xs) \ (rw .* m)
+    Xw = rw .* Xs
+    keepc = [j for j in axes(Xw, 2) if sum(abs, view(Xw, :, j)) > 1e-10]
+    a = fill(NaN, size(Xw, 2))
+    a[keepc] = qr(Xw[:, keepc], ColumnNorm()) \ (rw .* m)
     t = fill(NaN, NCELL)
     for n in 1:NV, k in 1:NSH
         t[cellid(n, k)] = sum(Bg[k, j] * a[(n-1)*NB + j] for j in 1:NB)
