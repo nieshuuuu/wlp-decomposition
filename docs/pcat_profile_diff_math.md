@@ -255,3 +255,11 @@ coordinate; per-voxel p98 degrades ≈ 2× (7.7 / 8.2 / 1.2 %; protein still ≤
 price is therefore a *segmentation-engineering* cost, not an estimator cost — clinically, traced
 centerlines (which the PCAT workstation already provides on patients) supply exactly the
 geometry the automatic segmentation failed to.
+
+**The decisive prior-free control** (naked 1 mm-binned means of the anchored difference — no
+basis, no `W`, no shrinkage): with the TRUE vessel distance the profile replicates to
+**0.96 / 0.93 HU rms** (healthy/diseased); with the auto-segmented distance it collapses to
+8.5 / 26 HU. So the priors are polish (1 → 0.5 HU), not load-bearing; the one load-bearing
+input is *where the vessels are* — clinically an input (tracing), not a prior. The prior-free
+MMD route follows: per-bin `(H_70, H_150)` difference means → poly2 + single-point transfer →
+composition profile, no shape assumption anywhere.

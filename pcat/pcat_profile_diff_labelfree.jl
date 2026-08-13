@@ -274,3 +274,51 @@ for (nm, i) in (("water", 1), ("lipid", 2), ("protein", 3))
     @printf("%-8s mean %+6.3f  rms %6.3f  p98|err| %6.3f\n",
             nm, mean(d), sqrt(mean(abs2, d)), quantile(abs.(d), 0.98))
 end
+
+# ── PRIOR-FREE replication: the profile straight from the scans, nothing added ────────
+# No basis, no W, no shrinkage, no partition prior: profile(d) = plain mean of the anchored
+# difference Hc = TU + (H − R̄) over image-segmented fat in each 1 mm image-EDT bin. The
+# healthy/diseased split of components is DISPLAY grouping only (truth majority — scoring side).
+cnt2 = zeros(Int, NV, 2)
+for c in CartesianIndices(m3)
+    (fatmask[c] && NEAR[c] != 0) || continue
+    l = Int(m3[c])
+    88 <= l <= 107 && (cnt2[Int(NEAR[c]), 1] += 1)
+    108 <= l <= 127 && (cnt2[Int(NEAR[c]), 2] += 1)
+end
+grp = [cnt2[n, 1] >= cnt2[n, 2] ? 1 : 2 for n in 1:NV]
+prof70 = zeros(2, NSH); npr = zeros(Int, 2, NSH)
+for c in CartesianIndices(cellof)
+    r = Int(cellof[c]); (r == 0 || r == FARCELL) && continue
+    k = clamp(ceil(Int, DVES[c]), 1, NSH)
+    g = grp[Int(NEAR[c])]
+    prof70[g, k] += TU70 + (H70[c] - R70[c]); npr[g, k] += 1
+end
+prof70 ./= max.(npr, 1)
+# truth curves in chain units (labels — scoring/display only)
+TU70_TH = huof(wlpmat(uref[1]...), 70.0)
+off = TU70 - TU70_TH
+th70 = zeros(2, NSH)
+for k in 1:NSH
+    th70[1, k] = huof(wlpmat(D.gt[87 + k]...), 70.0) + off
+    th70[2, k] = huof(wlpmat(D.gt[107 + k]...), 70.0) + off
+end
+println("\nPRIOR-FREE binned profile vs chain-unit truth (bins with n ≥ 200):")
+for (g, nm) in ((1, "healthy"), (2, "diseased"))
+    ks = [k for k in 1:NSH if npr[g, k] >= 200]
+    d = [prof70[g, k] - th70[g, k] for k in ks]
+    @printf("%-9s bins %2d  rms %5.2f HU  max|err| %5.2f HU\n", nm, length(ks),
+            sqrt(mean(abs2, d)), maximum(abs.(d)))
+end
+fig = CM.Figure(size = (620, 560))
+ax = CM.Axis(fig[1, 1]; title = "prior-free: binned image-EDT difference profile vs truth",
+             xlabel = "image distance bin (mm)", ylabel = "HU at 70 keV", xticks = 1:2:20)
+for (g, col) in ((1, CM.RGBf(.20,.45,.80)), (2, CM.RGBf(.85,.20,.18)))
+    ks = [k for k in 1:NSH if npr[g, k] >= 200]
+    CM.lines!(ax, Float64.(ks), [th70[g, k] for k in ks]; color = col, linestyle = :dash, linewidth = 2)
+    CM.scatterlines!(ax, Float64.(ks), [prof70[g, k] for k in ks]; color = col, linewidth = 2.4, markersize = 7)
+end
+CM.text!(ax, 0.02, 0.03; space = :relative, align = (:left, :bottom), fontsize = 10, color = :gray35,
+         text = "solid = binned measurement (image geometry only)\ndash = truth in chain units")
+CM.save(joinpath(OUT, "pcat_profile_from_ct.png"), fig; px_per_unit = 2)
+println("figure -> ", joinpath(OUT, "pcat_profile_from_ct.png"))
