@@ -138,11 +138,11 @@ independent noise (bias stays sub-pp); the price is variance only. Two design co
 0.17–0.38), so the noisy variant runs at erode 0; (2) the kernel is no longer a free nuisance
 when ROIs are noisy (σ sweep spreads water CCC 0.81–0.90 at erode 0). On a physical phantom the
 reference can be scanned `k` times, dropping the penalty from `√2` toward 1
-(`σ_diff² = σ_actual² + σ_ref²/k`). **Measured at k = 3** (seeds 7777/8888/9999 averaged;
-GLS row weights `√n_i` in the solve; kernel at the measured ESF σ): CCC
-**0.92 / 0.96 / 0.88–0.89** (w/l/p) at erode 0 — water and lipid clear 0.9, protein's
-deterministic floor (`r = a + c(1+1/k)` fit gives CCC ≈ 0.891 even at k→∞) is kernel-model error,
-the remaining principled lever being a measured non-Gaussian kernel for `W`. Per voxel, the
+(`σ_diff² = σ_actual² + σ_ref²/k`). **Measured at k = 3** (seeds 7777/8888/9999 averaged, `PCAT_UNIFORM_FAT29=1` — the reference
+must uniformize ALL fat, see below; GLS row weights `√n_i` in the solve; kernel at the measured
+ESF σ): CCC **0.92 / 0.96 / 0.89–0.90** (w/l/p) at erode 0 — water and lipid clear 0.9, protein
+sits at the line (0.901 only at the ESF band's lower edge; its deterministic floor is
+kernel-model error, the remaining principled lever a measured non-Gaussian kernel for `W`). Per voxel, the
 no-knob empirical-Bayes shrinkage to per-label precision-weighted means (`PCAT_DIFF_SHRINK=1`)
 reaches **98th-percentile |error| 4.5 / 3.7 / 0.7 %** — at label-scale effective resolution (on
 real anatomy such a map smooths away focal deviations; say so in captions). Region-level numbers
@@ -240,3 +240,18 @@ suppressed by the ±15 HU contrast.
 *The irreplaceable one.* Building the reference requires knowing which voxels are fat.
 Simulation has the material map; a manufactured phantom is its own drawing; a patient has
 neither — which closes the loop: on a patient, the method degrades to chain calibration.
+
+**Measured, label-free rehearsal** (`pcat_profile_diff_labelfree.jl`, 2026-08-12): the estimator
+run with zero label input — fat from the HU gate, vessels from image segmentation
+(fat-embedded non-fat tubes), distance from an image EDT, cells = (component, 1 mm bin), anchor
+from the reference's own image-segmented fat; labels used for scoring only. Two findings.
+(1) **Label-free forces the all-fat reference**: the image cannot distinguish reference-covered
+fat from uncovered fat, so any fat the reference did not uniformize poisons the anchor and
+dilutes the cells — with the f29 reference the image-side anchor lands within 0.4 HU of the
+label-side one. (2) With the anchor fixed, the label-free estimator is **unbiased**
+(cell bias ≤ 0.2 pp) but region-level CCC collapses (0.07/0.23/0.56) because the automatic
+segmentation fragments the vessels (13 components for 6 vessels), corrupting the distance
+coordinate; per-voxel p98 degrades ≈ 2× (7.7 / 8.2 / 1.2 %; protein still ≤ 5 %). The geometry
+price is therefore a *segmentation-engineering* cost, not an estimator cost — clinically, traced
+centerlines (which the PCAT workstation already provides on patients) supply exactly the
+geometry the automatic segmentation failed to.
